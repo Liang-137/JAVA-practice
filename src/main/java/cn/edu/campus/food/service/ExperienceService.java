@@ -21,7 +21,7 @@ public class ExperienceService {
     public record Input(@Positive Long dishId, @Size(max=80) String dishName,
                         @NotNull @PastOrPresent LocalDateTime eatenAt, @NotNull MealType mealType,
                         @NotNull @DecimalMin("0") @Digits(integer=6,fraction=2) BigDecimal paidAmount,
-                        @Valid RatingInput rating, @Size(max=1000) String comment) {}
+                        @Min(1) @Max(100) Integer quantity, @Valid RatingInput rating, @Size(max=1000) String comment) {}
     public record Id(long id) {}
     public record Entry(long mealId, LocalDateTime eatenAt, MealItem item, List<String> photos) {}
     public record ImageData(String contentType, byte[] imageData) {}
@@ -42,7 +42,8 @@ public class ExperienceService {
     public Entry save(long stallId, Input input, List<MultipartFile> photos) throws IOException {
         db.require("SELECT id FROM stalls WHERE user_id=? AND id=? FOR UPDATE", Id.class, "档口", user.id(), stallId);
         long dishId = resolveDish(stallId, input);
-        var item = new MealItemInput(dishId, 1, input.paidAmount(), input.rating(),
+        int quantity = input.quantity() == null ? 1 : input.quantity();
+        var item = new MealItemInput(dishId, quantity, input.paidAmount(), input.rating(),
                 input.comment() == null ? "" : input.comment());
         Meal meal = meals.create(new MealInput(input.eatenAt(), input.mealType(), "", List.of(item)));
         for (var photo : photos) {
@@ -65,9 +66,10 @@ public class ExperienceService {
         String name = input.dishName().strip();
         var matches = db.query("SELECT id FROM dishes WHERE user_id=? AND stall_id=? AND name=?",
                 Id.class, user.id(), stallId, name);
-        return matches.isEmpty()
-                ? catalog.createDish(new DishInput(stallId, name, input.paidAmount(), "未分类", List.of())).id()
-                : matches.get(0).id();
+        if (!matches.isEmpty()) return matches.get(0).id();
+        int quantity = input.quantity() == null ? 1 : input.quantity();
+        var price = input.paidAmount().divide(BigDecimal.valueOf(quantity), 2, java.math.RoundingMode.HALF_UP);
+        return catalog.createDish(new DishInput(stallId, name, price, "未分类", List.of())).id();
     }
 
     private Entry entry(Meal meal, long dishId) {

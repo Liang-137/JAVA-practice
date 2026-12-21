@@ -10,7 +10,7 @@ public final class Models {
     private Models() { }
 
     public record Canteen(long id, String name, String location, boolean active) { }
-    public record Stall(long id, long canteenId, String name, boolean active) { }
+    public record Stall(long id, long canteenId, String name, boolean active, String floor) { }
     public record Dish(long id, long stallId, long canteenId, String name, BigDecimal price,
                        String category, List<String> flavors, boolean active, boolean available,
                        boolean favorite, boolean avoided, BigDecimal score, String photoUrl) { }

@@ -201,3 +201,24 @@ dialog::backdrop { background: rgb(120 88 55 / 24%); }
     .meal { grid-template-columns: 56px minmax(0, 1fr) auto; gap: 7px; }
     dialog { padding: 14px; }
 }
+
+.directory { max-width: 860px; margin: 24px auto 36px; }
+.directory h2 { font-size: 1.65rem; margin: 0 0 18px; }
+.canteen { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; margin: 12px 0; }
+.directory summary { padding: 18px; cursor: pointer; font-weight: 700; font-size: 1.12rem; }
+.directory summary::marker { color: #9a4921; }
+.directory small { font-size: .85rem; font-weight: 400; color: #795539; margin-left: 8px; }
+.floor { margin: 0 18px; border-top: 1px solid var(--line); }
+.floor summary { padding: 14px 0; font-size: 1rem; }
+.stalls { display: flex; flex-wrap: wrap; gap: 10px; padding: 0 0 18px; }
+.stalls .button { background: var(--subtle); white-space: normal; }
+.stalls .button:hover { background: var(--accent); }
+
+#visits { margin-top: 20px; }
+.visit { padding: 14px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.visit p { white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 10px; }
+.ratings, .visit-images { display: flex; flex-wrap: wrap; gap: 8px; }
+.ratings { color: #794221; margin: 10px 0; font-size: 13px; }
+.visit-images img { width: 96px; height: 96px; object-fit: cover; border-radius: 10px; }
+.record-form, .record-form .field { min-width: 0; }
+.record-form input, .record-form select { max-width: 100%; }

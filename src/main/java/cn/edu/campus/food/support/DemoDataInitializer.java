@@ -1,42 +1,63 @@
 package cn.edu.campus.food.support;
 
-import cn.edu.campus.food.api.Requests.*;
 import cn.edu.campus.food.repository.FoodRepository;
-import cn.edu.campus.food.service.*;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.ObjectMapper;
 
-import java.math.BigDecimal;
-import java.time.LocalDateTime;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 @Component
 public class DemoDataInitializer implements CommandLineRunner {
     private final FoodRepository db;
-    private final CatalogService catalog;
-    private final MealService meals;
-    private final boolean demo;
-    public DemoDataInitializer(FoodRepository db, CatalogService catalog, MealService meals,
-                               @Value("${app.demo-data:true}") boolean demo) {
-        this.db = db; this.catalog = catalog; this.meals = meals; this.demo = demo;
+    private final boolean enabled;
+    private final ObjectMapper mapper;
+
+    public DemoDataInitializer(FoodRepository db, ObjectMapper mapper, @Value("${app.demo-data:true}") boolean enabled) {
+        this.db = db;
+        this.mapper = mapper;
+        this.enabled = enabled;
     }
-    @Override @Transactional
-    public void run(String... args) {
-        if (!db.query("SELECT id FROM app_users WHERE id=1", UserId.class).isEmpty()) return;
-        db.update("INSERT INTO app_users(id,display_name) VALUES(1,?)", "本地体验用户");
-        if (!demo) return;
-        var canteen = catalog.createCanteen(new CanteenInput("第一食堂", "校园东侧"));
-        var stall = catalog.createStall(new StallInput(canteen.id(), "家常菜档口"));
-        var beef = catalog.createDish(new DishInput(stall.id(), "番茄牛腩饭", new BigDecimal("15.00"), "米饭", List.of("酸甜", "不辣")));
-        var noodle = catalog.createDish(new DishInput(stall.id(), "香菇鸡肉面", new BigDecimal("12.00"), "面食", List.of("清淡", "不辣")));
-        catalog.createDish(new DishInput(stall.id(), "麻辣香锅", new BigDecimal("20.00"), "香锅", List.of("麻辣")));
-        catalog.mark(beef.id(), new MarkInput(true, false));
-        meals.create(new MealInput(LocalDateTime.now().minusDays(1), MealType.LUNCH, "首次体验记录",
-                List.of(new MealItemInput(beef.id(), 1, new BigDecimal("15.00"), new RatingInput(5,4,5,5), "牛肉很软，下次还来"))));
-        meals.create(new MealInput(LocalDateTime.now().minusDays(2), MealType.DINNER, "",
-                List.of(new MealItemInput(noodle.id(), 1, new BigDecimal("12.00"), new RatingInput(4,5,4,4), "汤很鲜"))));
+
+    @Override
+    @Transactional(rollbackFor = IOException.class)
+    public void run(String... args) throws IOException {
+        if (db.query("SELECT id FROM app_users WHERE id=1", Id.class).isEmpty()) {
+            db.update("INSERT INTO app_users(id,display_name) VALUES(1,?)", "本地体验用户");
+        }
+        if (!enabled) return;
+        String version = "xueyuanlu-v1";
+        if (!db.query("SELECT 1 AS id FROM catalog_imports WHERE version=?", Id.class, version).isEmpty()) return;
+
+        // The offline page loads the same JSON array via a classic script under file://.
+        var resource = new ClassPathResource("static/prototype/campus.js");
+        String script = resource.getContentAsString(StandardCharsets.UTF_8);
+        String json = script.substring(script.indexOf('['), script.lastIndexOf(']') + 1);
+        for (var floor : mapper.readValue(json, CampusFloor[].class)) {
+            var matches = db.query("SELECT id FROM canteens WHERE user_id=1 AND name=?", Id.class, floor.canteen());
+            long canteenId = matches.isEmpty()
+                    ? db.insert("INSERT INTO canteens(user_id,name,location) VALUES(1,?,?)", floor.canteen(), floor.campus())
+                    : matches.get(0).id();
+            for (String name : floor.stalls()) {
+                var existing = db.query("SELECT id FROM stalls WHERE user_id=1 AND canteen_id=? AND name=?",
+                        Id.class, canteenId, name);
+                if (existing.isEmpty()) {
+                    db.update("INSERT INTO stalls(user_id,canteen_id,name,floor_label) VALUES(1,?,?,?)",
+                            canteenId, name, floor.floor());
+                } else {
+                    db.update("UPDATE stalls SET floor_label=? WHERE id=? AND floor_label IS NULL",
+                            floor.floor(), existing.get(0).id());
+                }
+            }
+        }
+        db.update("INSERT INTO catalog_imports(version) VALUES(?)", version);
     }
-    public record UserId(long id) { }
+
+    public record Id(long id) {}
+    public record CampusFloor(String campus, String canteen, String floor, List<String> stalls) {}
 }

@@ -41,13 +41,13 @@ public class FoodRepository {
                 Canteen.class, "食堂", user, id);
     }
     public Stall stall(long user, long id) {
-        return require("SELECT id,canteen_id,name,active FROM stalls WHERE user_id=? AND id=?",
+        return require("SELECT id,canteen_id,name,active,floor_label AS \"floor\" FROM stalls WHERE user_id=? AND id=?",
                 Stall.class, "档口", user, id);
     }
     public List<Stall> stalls(long user, Long canteen, boolean archived) {
         var args = new ArrayList<Object>();
         args.add(user);
-        String sql = "SELECT s.id,s.canteen_id,s.name,s.active FROM stalls s JOIN canteens c ON c.id=s.canteen_id WHERE s.user_id=?";
+        String sql = "SELECT s.id,s.canteen_id,s.name,s.active,s.floor_label AS \"floor\" FROM stalls s JOIN canteens c ON c.id=s.canteen_id WHERE s.user_id=?";
         if (canteen != null) { sql += " AND s.canteen_id=?"; args.add(canteen); }
         if (!archived) sql += " AND s.active=TRUE AND c.active=TRUE";
         return query(sql + " ORDER BY s.id", Stall.class, args.toArray());

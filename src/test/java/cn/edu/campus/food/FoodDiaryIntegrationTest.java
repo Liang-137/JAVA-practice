@@ -151,7 +151,7 @@ class FoodDiaryIntegrationTest {
     @Autowired ExperienceService experiences;
 
     @Test void experiencesReuseOnlyTheSameStallDishAndKeepPhotosPerVisit() throws Exception {
-        var input = new ExperienceService.Input(null, "拉面", meal(2).eatenAt(), MealType.LUNCH, BigDecimal.TEN, null, null);
+        var input = new ExperienceService.Input(null, "拉面", meal(2).eatenAt(), MealType.LUNCH, BigDecimal.TEN, null, null, null);
         var first = experiences.save(stallId, input, List.of(png(), png()));
         var second = experiences.save(stallId, input, List.of(png()));
         long dishId = first.item().dishId();
@@ -173,7 +173,7 @@ class FoodDiaryIntegrationTest {
     }
 
     @Test void invalidExperiencePhotoRollsBackNewDishAndMeal() {
-        var input = new ExperienceService.Input(null, "拉面", meal(2).eatenAt(), MealType.LUNCH, BigDecimal.TEN, null, null);
+        var input = new ExperienceService.Input(null, "拉面", meal(2).eatenAt(), MealType.LUNCH, BigDecimal.TEN, null, null, null);
         assertThatThrownBy(() -> experiences.save(stallId, input, List.of(png(), new MockMultipartFile("photos", new byte[0]))))
                 .isInstanceOf(BusinessException.class);
         assertThat(meals.list(null, null, 1, 20).total()).isZero();
