@@ -226,3 +226,7 @@ dialog::backdrop { background: rgb(120 88 55 / 24%); }
 .visit-actions { display: flex; flex-wrap: wrap; gap: 14px; margin: 8px 0; }
 .visit-actions [data-action="delete-meal"] { color: #a33c27; }
 .record-form [data-item] .fields { margin-bottom: 10px; }
+
+.recommendation { background: var(--subtle); padding: 14px; border-radius: 12px; line-height: 1.6; }
+.recommendation p { margin: 6px 0; }
+.recommendation summary { cursor: pointer; font-size: 14px; color: #74401f; }

@@ -3,6 +3,7 @@ package cn.edu.campus.food.api;
 import cn.edu.campus.food.api.Requests.*;
 import cn.edu.campus.food.domain.Models.*;
 import cn.edu.campus.food.service.CatalogService;
+import cn.edu.campus.food.service.RecommendationService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -14,7 +15,17 @@ import java.util.List;
 @RequestMapping("/api")
 public class CatalogController {
     private final CatalogService service;
-    public CatalogController(CatalogService service) { this.service = service; }
+    private final RecommendationService recommendations;
+
+    public CatalogController(CatalogService service, RecommendationService recommendations) {
+        this.service = service;
+        this.recommendations = recommendations;
+    }
+
+    @GetMapping("/recommendations/personalized")
+    public List<RecommendationService.Suggestion> personalized(@Valid @ModelAttribute DishQuery query) {
+        return recommendations.ranked(query);
+    }
 
     @GetMapping("/canteens") public List<Canteen> canteens(@RequestParam(defaultValue = "false") boolean includeArchived) { return service.canteens(includeArchived); }
     @GetMapping("/canteens/{id}") public Canteen canteen(@PathVariable long id) { return service.canteen(id); }

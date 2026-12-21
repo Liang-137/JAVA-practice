@@ -266,15 +266,15 @@ function renderResults() {
         empty('没有找到符合条件的菜', '试试更换关键词或放宽筛选条件。');
 }
 
-function randomButton(label = '帮我选一道', accent = false) {
-    return `<button class="button ${accent ? 'button--accent' : ''}" type="button" data-action="random">${icon('dice')}${label}</button>`;
+function recommendButton(label = '帮我选一道', accent = false) {
+    return `<button class="button ${accent ? 'button--accent' : ''}" type="button" data-action="recommend">${icon('dice')}${label}</button>`;
 }
 
 function variantA() {
     return `<div class="home-layout">
         <div class="home-intro">
             <h1 id="page-heading">今天吃什么？</h1>
-            ${randomButton('帮我选一道', true)}
+            ${recommendButton('帮我选一道', true)}
         </div>
         <section aria-labelledby="menu-title">
             <h2 class="menu-heading" id="menu-title">食堂菜谱</h2>
@@ -288,7 +288,7 @@ function variantB(catalog = false) {
     <div class="finder">
         <aside class="finder-sidebar" aria-label="筛选菜品">${categoryFilter()}${filters()}<button class="button" type="button" data-action="reset">清除筛选</button></aside>
         <section aria-label="菜品结果">
-            <div class="finder-banner"><div><strong>选择困难？</strong><p>从符合当前条件的菜里抽一道。</p></div>${randomButton('随机选', true)}</div>
+            <div class="finder-banner"><div><strong>选择困难？</strong><p>结合你的口味、评分和用餐习惯，推荐一道菜。</p></div>${recommendButton('为我推荐', true)}</div>
             ${results('list')}
         </section>
     </div>`;
@@ -379,22 +379,52 @@ function openDialog(title, content, trigger) {
     }
 }
 
-function showDish(dish, trigger, candidateCount) {
-    const recommendation = candidateCount != null;
+async function recommend(trigger) {
+    trigger.disabled = true;
+    try {
+        const ids = new Set(filteredDishes().map(item => item.id));
+        const ranked = await get('/api/recommendations/personalized');
+        if (!trigger.isConnected) return;
+        const choices = ranked.filter(item => ids.has(item.dish.id));
+        if (!choices.length) {
+            openDialog('没有符合条件的推荐', '<p>请调整筛选条件，已踩雷的菜品会自动排除。</p>', trigger);
+            return;
+        }
+        showDish(choices[0].dish, trigger, { choices, index: 0 });
+    } catch {
+        openDialog('推荐暂时不可用', '<p>请检查本地服务连接，稍后重试。</p>', trigger);
+    } finally {
+        trigger.disabled = false;
+    }
+}
+
+function showDish(dish, trigger, recommendation) {
+    const choice = recommendation?.choices[recommendation.index];
     const overall = rankedDishes().find(entry => entry.dishId === dish.id)?.score ?? dish.score;
     openDialog(recommendation ? '这次就吃这一道？' : dish.name, `
         ${photo(dish, { decorate: !recommendation })}
         ${recommendation ? `<div class="dish-title"><h3>${escape(dish.name)}</h3><span class="price">${money(dish.price)}</span></div>` : `<p class="price">${money(dish.price)}</p>`}
         <p class="muted">${escape([place(dish), dish.category, ...dish.flavors].filter(Boolean).join(' · '))}</p>
         <p>${score(overall)}</p>
-        ${recommendation ? `<p class="muted">从 ${candidateCount} 道符合条件且未踩雷的菜中抽出。</p>` : ''}
+        ${recommendation ? `<section class="recommendation">
+            <strong>推荐理由 · ${recommendation.index + 1} / ${recommendation.choices.length}</strong>
+            <p>${escape(choice.reason)}</p>
+            <details><summary>推荐分 ${choice.points.toFixed(1)} / 100</summary>
+            <p>口味匹配 35% · 历史评分 30% · 食用次数 15% · 距上次用餐时间 15% · 收藏 5%。同分时随机排序。</p></details>
+        </section>` : ''}
         <div class="dialog-actions">
             <button class="button button--accent" type="button" data-action="record" data-id="${dish.id}">${icon('plus')} 记一餐</button>
             <button class="button" data-action="favorite" data-id="${dish.id}">${dish.favorite ? '取消收藏' : '收藏'}</button>
             <button class="button" data-action="metadata" data-id="${dish.id}">分类与口味</button>
-            ${recommendation ? randomButton('再选一次') : `<button class="button" type="button" data-action="avoided" data-id="${dish.id}">${dish.avoided ? '取消踩雷' : '标记踩雷'}</button>`}
+            ${recommendation ? (recommendation.choices.length > 1 ? '<button type="button" class="button" id="next-choice">换一道</button>' : '') : `<button class="button" type="button" data-action="avoided" data-id="${dish.id}">${dish.avoided ? '取消踩雷' : '标记踩雷'}</button>`}
         </div>
         <section id="visits" aria-live="polite">正在读取用餐记录…</section>`, trigger);
+    const next = dialog.querySelector('#next-choice');
+    if (next) next.onclick = () => {
+        const { choices, index } = recommendation;
+        const nextIndex = (index + 1) % choices.length;
+        showDish(choices[nextIndex].dish, trigger, { choices, index: nextIndex });
+    };
     loadVisits(dish.id, dialog.querySelector('#visits'));
 }
 
@@ -482,7 +512,9 @@ async function setMark(dish, mark, trigger) {
     trigger.disabled = true;
     const marks = { favorite: false, avoided: false, [mark]: !dish[mark] };
     try {
-        Object.assign(dish, await writeApi(`dishes/${dish.id}/marks`, 'PUT', marks));
+        const updated = await writeApi(`dishes/${dish.id}/marks`, 'PUT', marks);
+        Object.assign(dish, updated);
+        Object.assign(state.dishes.find(item => item.id === dish.id), updated);
         renderResults();
         renderDiary();
         if (dialog.open && dialog.contains(trigger)) showDish(dish, dialogTrigger);
@@ -536,7 +568,7 @@ function editMetadata(dish, trigger) {
     editForm(dish.name, metadataFields(dish), '保存分类与口味', trigger, async form => {
         const { name, price, stallId } = dish;
         const updated = await writeApi('dishes/' + dish.id, 'PUT', { name, price, stallId, ...readMetadata(form) });
-        Object.assign(dish, updated);
+        Object.assign(state.dishes.find(item => item.id === dish.id), updated);
         if (!state.dishes.some(item => item.category === state.category)) state.category = '';
     });
 }
@@ -649,16 +681,9 @@ document.addEventListener('click', event => {
         case 'stall':
             showStall(state.stalls.find(item => item.id === Number(control.dataset.id)), control);
             break;
-        case 'random': {
-            const candidates = filteredDishes().filter(entry => entry.available && !entry.avoided);
-            if (!candidates.length) {
-                openDialog('没有符合条件的推荐', '<p class="muted">试试清空关键词、提高预算或调整收藏筛选。</p>', control);
-                break;
-            }
-            const selected = candidates[Math.floor(Math.random() * candidates.length)];
-            showDish(selected, control, candidates.length);
+        case 'recommend':
+            recommend(control);
             break;
-        }
         case 'detail':
             showDish(dish, control);
             break;

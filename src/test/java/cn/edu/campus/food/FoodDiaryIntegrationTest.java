@@ -117,6 +117,39 @@ class FoodDiaryIntegrationTest {
         assertThat(meals.get(saved.id()).totalAmount()).isEqualByComparingTo("10");
         assertThat(meals.get(saved.id()).items().get(0).rating().taste()).isEqualTo(5);
     }
+    @Autowired RecommendationService recommendations;
+
+    @Test void personalizedScoresUsePastTasteEvenOutsideBudgetAndRespectMarks() throws Exception {
+        var past = dish("辣锅", "30", "微辣");
+        var similar = dish("辣面", "12", "微辣");
+        var other = dish("汤", "10", "清淡");
+        var budget = filter(new BigDecimal("15"), null, null, null);
+        assertThat(recommendations.ranked(budget)).allMatch(row -> row.points() == 47.5);
+        meals.create(meal(1, item(past.id(), "30", 5)));
+        catalog.mark(other.id(), new MarkInput(true, false));
+        var ranked = recommendations.ranked(budget);
+        assertThat(ranked).extracting(row -> row.dish().id()).containsExactly(similar.id(), other.id());
+        assertThat(ranked.get(0).points()).isEqualTo(65);
+        assertThat(ranked.get(0).reason()).contains("微辣");
+        assertThat(ranked.get(1).points()).isEqualTo(52.5);
+        catalog.mark(similar.id(), new MarkInput(false, true));
+        assertThat(recommendations.ranked(budget)).hasSize(1);
+        catalog.archiveDish(other.id());
+        assertThat(request("GET", "/api/recommendations/personalized?maxPrice=15", null).body()).isEqualTo("[]");
+    }
+
+    @Test void repeatedVisitsAreCappedAndEatingTodayReducesRecencyPoints() {
+        var rice = dish("炒饭", "10", "咸香");
+        var query = filter(null, null, null, null);
+        for (int day = 1; day <= 4; day++) {
+            meals.create(meal(day, item(rice.id(), "10", 5)));
+            assertThat(recommendations.ranked(query).get(0).points()).isEqualTo(80 + 5 * Math.min(day, 3));
+        }
+        meals.create(new MealInput(LocalDate.now().atStartOfDay(), MealType.LUNCH, "",
+                List.of(item(rice.id(), "10", 5))));
+        assertThat(recommendations.ranked(query).get(0).points()).isEqualTo(80);
+    }
+
     @Test void filtersAndRecommendationsExcludeAvoidedAndArchivedDishes() {
         var good = dish("清淡饭", "10", "清淡"); var bad = dish("踩雷饭", "11", "清淡");
         dish("辣饭", "30", "麻辣");

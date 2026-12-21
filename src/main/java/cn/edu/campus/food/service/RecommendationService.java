@@ -1,0 +1,87 @@
+package cn.edu.campus.food.service;
+
+import cn.edu.campus.food.api.DishQuery;
+import cn.edu.campus.food.domain.Models.Dish;
+import cn.edu.campus.food.repository.FoodRepository;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
+import java.util.*;
+
+@Service
+@Transactional(readOnly = true)
+public class RecommendationService {
+    private final FoodRepository db;
+    private final CurrentUser user;
+    private final CatalogService catalog;
+
+    public RecommendationService(FoodRepository db, CurrentUser user, CatalogService catalog) {
+        this.db = db;
+        this.user = user;
+        this.catalog = catalog;
+    }
+
+    public record History(long dishId, String flavors, int visits, LocalDate lastVisit, int ratings, int tasteSum) {}
+    private record Taste(long sum, long count) {
+        Taste add(Taste other) { return new Taste(sum + other.sum, count + other.count); }
+        double average() { return (double) sum / count; }
+    }
+    public record Suggestion(Dish dish, double points, String reason) {}
+
+    public List<Suggestion> ranked(DishQuery query) {
+        var history = db.query("""
+            SELECT i.dish_id,d.flavors,COUNT(*) AS visits,CAST(MAX(m.eaten_at) AS DATE) AS last_visit,
+                   COUNT(i.taste) AS ratings,COALESCE(SUM(i.taste),0) AS taste_sum
+            FROM meal_items i JOIN meals m ON i.meal_id=m.id JOIN dishes d ON i.dish_id=d.id
+            WHERE m.user_id=? AND d.user_id=? GROUP BY i.dish_id,d.flavors
+            """, History.class, user.id(), user.id());
+        var byDish = new HashMap<Long, History>();
+        var preferences = new HashMap<String, Taste>();
+        for (var row : history) {
+            byDish.put(row.dishId(), row);
+            if (row.ratings() == 0 || row.flavors().isBlank()) continue;
+            for (String tag : row.flavors().split(",")) {
+                preferences.merge(tag, new Taste(row.tasteSum(), row.ratings()), Taste::add);
+            }
+        }
+        var today = LocalDate.now();
+        var results = new ArrayList<Suggestion>();
+        for (var dish : catalog.candidates(query)) {
+            if (dish.available() && !dish.avoided()) {
+                results.add(score(dish, byDish.get(dish.id()), preferences, today));
+            }
+        }
+        // Shuffle before stable sorting so tied dishes have equal chances, including a new user's first choice.
+        Collections.shuffle(results);
+        results.sort(Comparator.comparingDouble(Suggestion::points).reversed());
+        return results;
+    }
+
+    private Suggestion score(Dish dish, History history, Map<String, Taste> preferences, LocalDate today) {
+        var reasons = new ArrayList<String>();
+        double flavorTotal = 0;
+        for (String tag : dish.flavors()) {
+            var stats = preferences.get(tag);
+            double average = stats == null ? 3 : stats.average();
+            flavorTotal += (average - 1) / 4;
+            if (average >= 4) reasons.add("你给「" + tag + "」菜品的味道平均打了" + String.format(Locale.ROOT, "%.1f", average) + "分");
+        }
+        double flavor = dish.flavors().isEmpty() ? 0.5 : flavorTotal / dish.flavors().size();
+        double rating = dish.score() == null ? 0.5 : (dish.score().doubleValue() - 1) / 4;
+        if (dish.score() != null) reasons.add("历史综合评分 " + dish.score().stripTrailingZeros().toPlainString() + "/5");
+        int visits = history == null ? 0 : history.visits();
+        double frequency = Math.min(visits / 3.0, 1);
+        double freshness = 1;
+        if (history != null) {
+            long days = Math.max(0, ChronoUnit.DAYS.between(history.lastVisit(), today));
+            freshness = Math.min(days / 7.0, 1);
+            reasons.add("吃过 " + visits + " 次，" + (days == 0 ? "今天吃过" : "上次是 " + days + " 天前"));
+        }
+        if (dish.favorite()) reasons.add("已收藏");
+        if (history == null) reasons.add(reasons.isEmpty() ? "还没有这道菜的记录，可以尝尝新口味" : "这道菜还没吃过");
+        double points = 35 * flavor + 30 * rating + 15 * frequency + 15 * freshness + (dish.favorite() ? 5 : 0);
+        return new Suggestion(dish, points, String.join("。", reasons) + "。");
+    }
+}
