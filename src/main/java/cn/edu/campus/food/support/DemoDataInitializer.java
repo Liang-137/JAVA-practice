@@ -1,6 +1,7 @@
 package cn.edu.campus.food.support;
 
 import cn.edu.campus.food.repository.FoodRepository;
+import cn.edu.campus.food.service.AccountService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.core.io.ClassPathResource;
@@ -16,11 +17,13 @@ import java.util.List;
 public class DemoDataInitializer implements CommandLineRunner {
     private final FoodRepository db;
     private final boolean enabled;
+    private final AccountService accounts;
     private final ObjectMapper mapper;
 
-    public DemoDataInitializer(FoodRepository db, ObjectMapper mapper, @Value("${app.demo-data:true}") boolean enabled) {
+    public DemoDataInitializer(FoodRepository db, ObjectMapper mapper, AccountService accounts, @Value("${app.demo-data:true}") boolean enabled) {
         this.db = db;
         this.mapper = mapper;
+        this.accounts = accounts;
         this.enabled = enabled;
     }
 
@@ -30,6 +33,7 @@ public class DemoDataInitializer implements CommandLineRunner {
         if (db.query("SELECT id FROM app_users WHERE id=1", Id.class).isEmpty()) {
             db.update("INSERT INTO app_users(id,display_name) VALUES(1,?)", "本地体验用户");
         }
+        accounts.enableLegacy(System.getenv().getOrDefault("CAMPUS_LEGACY_PASSWORD", ""));
         if (!enabled) return;
         String version = "xueyuanlu-v1";
         if (!db.query("SELECT 1 AS id FROM catalog_imports WHERE version=?", Id.class, version).isEmpty()) return;

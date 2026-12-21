@@ -13,7 +13,7 @@ public final class Models {
     public record Stall(long id, long canteenId, String name, boolean active, String floor) { }
     public record Dish(long id, long stallId, long canteenId, String name, BigDecimal price,
                        String category, List<String> flavors, boolean active, boolean available,
-                       boolean favorite, boolean avoided, BigDecimal score, String photoUrl) { }
+                       boolean favorite, boolean avoided, BigDecimal score, String photoUrl, boolean editable) { }
     public record Photo(long id, long dishId, String url, String contentType) { }
     public record PhotoFile(long id, String filename, String contentType) { }
     public record Rating(Integer taste, Integer valueScore, Integer portion, Integer recommendation) { }

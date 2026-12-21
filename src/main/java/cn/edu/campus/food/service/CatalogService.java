@@ -14,32 +14,40 @@ import java.util.concurrent.ThreadLocalRandom;
 @Service
 @Transactional
 public class CatalogService {
+    // The original local catalogue is the common namespace for all accounts.
+    static final long CATALOG = 1;
     private final FoodRepository db;
     private final CurrentUser user;
     public CatalogService(FoodRepository db, CurrentUser user) { this.db = db; this.user = user; }
 
-    public List<Canteen> canteens(boolean archived) { return db.canteens(user.id(), archived); }
-    public Canteen canteen(long id) { return db.canteen(user.id(), id); }
+    private void updateOwned(String sql, Object... args) {
+        if (db.update(sql, args) == 0) {
+            throw new BusinessException(org.springframework.http.HttpStatus.FORBIDDEN, "NOT_CREATOR", "只有创建者可以修改共享菜单信息");
+        }
+    }
+
+    public List<Canteen> canteens(boolean archived) { return db.canteens(CATALOG, archived); }
+    public Canteen canteen(long id) { return db.canteen(CATALOG, id); }
     public Canteen createCanteen(CanteenInput input) {
-        long id = db.insert("INSERT INTO canteens(user_id,name,location) VALUES(?,?,?)", user.id(), input.name().strip(), input.location().strip());
+        long id = db.insert("INSERT INTO canteens(user_id,creator_id,name,location) VALUES(1,?,?,?)", user.id(), input.name().strip(), input.location().strip());
         return canteen(id);
     }
     public Canteen updateCanteen(long id, CanteenInput input) {
         canteen(id);
-        db.update("UPDATE canteens SET name=?,location=? WHERE id=? AND user_id=?", input.name().strip(), input.location().strip(), id, user.id());
+        updateOwned("UPDATE canteens SET name=?,location=? WHERE id=? AND creator_id=?", input.name().strip(), input.location().strip(), id, user.id());
         return canteen(id);
     }
     public void archiveCanteen(long id) {
-        canteen(id); db.update("UPDATE canteens SET active=FALSE WHERE id=? AND user_id=?", id, user.id());
+        canteen(id); updateOwned("UPDATE canteens SET active=FALSE WHERE id=? AND creator_id=?", id, user.id());
     }
     public void restoreCanteen(long id) {
-        canteen(id); db.update("UPDATE canteens SET active=TRUE WHERE id=? AND user_id=?", id, user.id());
+        canteen(id); updateOwned("UPDATE canteens SET active=TRUE WHERE id=? AND creator_id=?", id, user.id());
     }
     public List<Stall> stalls(Long canteenId, boolean archived) {
         if (canteenId != null) canteen(canteenId);
-        return db.stalls(user.id(), canteenId, archived);
+        return db.stalls(CATALOG, canteenId, archived);
     }
-    public Stall stall(long id) { return db.stall(user.id(), id); }
+    public Stall stall(long id) { return db.stall(CATALOG, id); }
     private void requireActiveCanteen(long id) {
         if (!canteen(id).active()) throw BusinessException.invalid("食堂已归档，请先恢复");
     }
@@ -50,24 +58,24 @@ public class CatalogService {
     }
     public Stall createStall(StallInput input) {
         requireActiveCanteen(input.canteenId());
-        long id = db.insert("INSERT INTO stalls(user_id,canteen_id,name) VALUES(?,?,?)", user.id(), input.canteenId(), input.name().strip());
+        long id = db.insert("INSERT INTO stalls(user_id,creator_id,canteen_id,name) VALUES(1,?,?,?)", user.id(), input.canteenId(), input.name().strip());
         return stall(id);
     }
     public Stall updateStall(long id, StallInput input) {
         var original = stall(id);
         if (original.canteenId() != input.canteenId()) throw BusinessException.invalid("不能更改档口所属食堂，请新建档口");
-        db.update("UPDATE stalls SET name=? WHERE id=? AND user_id=?", input.name().strip(), id, user.id());
+        updateOwned("UPDATE stalls SET name=? WHERE id=? AND creator_id=?", input.name().strip(), id, user.id());
         return stall(id);
     }
-    public void archiveStall(long id) { stall(id); db.update("UPDATE stalls SET active=FALSE WHERE id=? AND user_id=?", id, user.id()); }
+    public void archiveStall(long id) { stall(id); updateOwned("UPDATE stalls SET active=FALSE WHERE id=? AND creator_id=?", id, user.id()); }
     public void restoreStall(long id) {
         requireActiveCanteen(stall(id).canteenId());
-        db.update("UPDATE stalls SET active=TRUE WHERE id=? AND user_id=?", id, user.id());
+        updateOwned("UPDATE stalls SET active=TRUE WHERE id=? AND creator_id=?", id, user.id());
     }
     public Dish dish(long id) { return db.dish(user.id(), id); }
     public Dish createDish(DishInput input) {
         requireActiveStall(input.stallId());
-        long id = db.insert("INSERT INTO dishes(user_id,stall_id,name,price,category,flavors) VALUES(?,?,?,?,?,?)",
+        long id = db.insert("INSERT INTO dishes(user_id,creator_id,stall_id,name,price,category,flavors) VALUES(1,?,?,?,?,?,?)",
                 user.id(), input.stallId(), input.name().strip(), input.price(), input.category().strip(), flavors(input));
         return dish(id);
     }
@@ -76,14 +84,14 @@ public class CatalogService {
     }
     public Dish updateDish(long id, DishInput input) {
         if (dish(id).stallId() != input.stallId()) throw BusinessException.invalid("不能更改菜品所属档口，请新建菜品");
-        db.update("UPDATE dishes SET name=?,price=?,category=?,flavors=? WHERE id=? AND user_id=?",
+        updateOwned("UPDATE dishes SET name=?,price=?,category=?,flavors=? WHERE id=? AND creator_id=?",
                 input.name().strip(), input.price(), input.category().strip(), flavors(input), id, user.id());
         return dish(id);
     }
-    public void archiveDish(long id) { dish(id); db.update("UPDATE dishes SET active=FALSE WHERE id=? AND user_id=?", id, user.id()); }
+    public void archiveDish(long id) { dish(id); updateOwned("UPDATE dishes SET active=FALSE WHERE id=? AND creator_id=?", id, user.id()); }
     public void restoreDish(long id) {
         requireActiveStall(dish(id).stallId());
-        db.update("UPDATE dishes SET active=TRUE WHERE id=? AND user_id=?", id, user.id());
+        updateOwned("UPDATE dishes SET active=TRUE WHERE id=? AND creator_id=?", id, user.id());
     }
     public Dish mark(long id, MarkInput input) {
         dish(id);

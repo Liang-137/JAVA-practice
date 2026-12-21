@@ -2,12 +2,18 @@
 
 基础地址 `http://127.0.0.1:8080`，JSON 使用 UTF-8。成功响应直接返回资源、数组或分页对象；创建返回 201，删除/归档/恢复成功返回 204。
 
+## 账号会话
+
+POST /api/auth/register 与 POST /api/auth/login 接收 JSON 字段 username 和 password，成功后分别返回 201 和 200，并建立 HttpOnly 会话。POST /api/auth/logout 返回 204，立即使会话失效。除上述入口和 GET /api/health 外，请求均需携带会话 Cookie。未登录返回 401，重复用户名返回 409。浏览器可通过 X-Account-Id 校验会话是否已切换。
+
+食堂、档口、菜品共享，修改与归档限创建者，菜品 editable 字段标明是否可编辑。照片、评分和标记只返回本人数据。
+
 ## 系统与菜单
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | /api/health | 存活状态 |
-| GET | /api/me | 当前默认用户及单人模式 |
+| GET | /api/me | 当前登录账号 id 和 displayName |
 | GET / POST | /api/canteens | 食堂列表 / 新增 |
 | GET / PUT / DELETE | /api/canteens/{id} | 查询 / 修改 / 归档 |
 | POST | /api/canteens/{id}/restore | 恢复食堂 |
@@ -155,7 +161,6 @@ days 包含该月的每一天，每天有 date、amount、mealCount，无消费�
 | 415 | UNSUPPORTED_MEDIA_TYPE | Content-Type 不支持 |
 | 500 | INTERNAL_ERROR | 服务内部错误，通过 errorId 关联日志 |
 
-本地单人版没有 token 和用户切换接口。后续接前端时可使用开发服务器代理，将 `/api` 转发到本服务；当前未开放任意来源的跨域访问。
 
 ## 从档口记录一次用餐体验
 

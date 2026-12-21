@@ -230,3 +230,16 @@ dialog::backdrop { background: rgb(120 88 55 / 24%); }
 .recommendation { background: var(--subtle); padding: 14px; border-radius: 12px; line-height: 1.6; }
 .recommendation p { margin: 6px 0; }
 .recommendation summary { cursor: pointer; font-size: 14px; color: #74401f; }
+
+.signed-out .masthead [data-action="record"], .signed-out .footer, .signed-out .bottom-nav { display: none; }
+.account:not([hidden]) { display: flex; gap: 12px; align-items: center; margin-left: auto; min-width: 0; }
+.account strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.account .text-button { flex-shrink: 0; }
+.account-form { max-width: 430px; margin: 8vh auto; padding: clamp(18px, 4vw, 32px); border: 1px solid var(--line); border-radius: 20px; background: var(--surface); gap: 18px; }
+.account-form h1 { font-size: 26px; }
+.account-form .form-error:empty { display: none; }
+.account-form .text-button { justify-self: center; }
+@media (max-width: 560px) {
+    .header-inner { flex-wrap: wrap; padding-block: 10px; }
+    .account:not([hidden]) { order: 3; width: 100%; justify-content: space-between; }
+}

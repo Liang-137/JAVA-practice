@@ -167,15 +167,20 @@ class FoodDiaryIntegrationTest {
         catalog.restoreCanteen(canteenId);
         assertThat(catalog.dish(good.id()).available()).isTrue();
     }
-    @Test void anotherUsersCatalogMealsRankingsAndPhotosAreNotVisible() throws Exception {
+    @Test void sharedMenuKeepsEachUsersMealsMarksRankingsAndPhotosPrivate() throws Exception {
         var dish = dish("私有菜品", "10", "清淡");
         var meal = meals.create(meal(1,item(dish.id(),"10",5)));
         var photo = photos.upload(dish.id(),png());
+        catalog.mark(dish.id(), new MarkInput(true,false));
         user.current.set(2);
-        assertThat(catalog.canteens(true)).isEmpty();
-        assertThat(catalog.dishes(filter(null,null,null,true),1,20).total()).isZero();
-        assertThatThrownBy(() -> catalog.dish(dish.id())).isInstanceOf(BusinessException.class);
-        assertThatThrownBy(() -> catalog.mark(dish.id(),new MarkInput(true,false))).isInstanceOf(BusinessException.class);
+        assertThat(catalog.canteens(true)).hasSize(1);
+        assertThat(catalog.stalls(canteenId, false)).hasSize(1);
+        var shared = catalog.dish(dish.id());
+        assertThat(shared.score()).isNull();
+        assertThat(shared.photoUrl()).isNull();
+        assertThat(shared.favorite()).isFalse();
+        assertThat(catalog.mark(dish.id(),new MarkInput(false,true)).avoided()).isTrue();
+        assertThatThrownBy(() -> catalog.archiveDish(dish.id())).isInstanceOf(BusinessException.class);
         assertThatThrownBy(() -> meals.get(meal.id())).isInstanceOf(BusinessException.class);
         assertThatThrownBy(() -> photos.download(photo.id())).isInstanceOf(BusinessException.class);
         assertThat(insights.ranking(RankingMetric.OVERALL,10)).isEmpty();

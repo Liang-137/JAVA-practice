@@ -109,7 +109,7 @@ function showStall(stall, trigger) {
 }
 
 async function get(path) {
-    const response = await fetch(path, { signal: AbortSignal.timeout(3000) });
+    const response = await apiFetch(path, { signal: AbortSignal.timeout(3000) });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     return response.json();
 }
@@ -124,25 +124,94 @@ async function getPages(path) {
     return items;
 }
 
-async function load() {
-    let sample = true;
-    if (location.protocol !== 'file:') {
+let profile;
+const accountEvents = location.protocol === 'file:' ? null : new BroadcastChannel('food-account');
+if (accountEvents) accountEvents.onmessage = () => location.reload();
+window.addEventListener('pageshow', event => {
+    if (event.persisted && accountEvents) location.reload();
+});
+
+async function apiFetch(path, options = {}) {
+    const headers = new Headers(options.headers);
+    if (profile) headers.set('X-Account-Id', profile.id);
+    const response = await fetch(path, { ...options, headers });
+    if (response.status === 401 && profile) location.reload();
+    return response;
+}
+
+function showAuth(register = false) {
+    document.body.classList.add('signed-out');
+    main.innerHTML = `<form class="record-form account-form">
+        <h1>${register ? '注册账号' : '登录校园食记'}</h1>
+        <p class="muted">共享校园菜单，独立保存你的食记、收藏与账单。</p>
+        <label class="field">用户名<input name="username" autocomplete="username" minlength="2" maxlength="32" required placeholder="中文、字母、数字、下划线或短横线"></label>
+        <label class="field">密码<input name="password" type="password" minlength="8" maxlength="128" required
+            autocomplete="${register ? 'new-password' : 'current-password'}" placeholder="至少 8 位"></label>
+        ${register ? '<label class="field">确认密码<input type="password" name="confirm" autocomplete="new-password" required></label>' : ''}
+        <p class="form-error" role="alert"></p>
+        <button type="submit" class="button button--accent">${register ? '注册并登录' : '登录'}</button>
+        <button type="button" class="text-button" id="switch-auth">${register ? '已有账号，去登录' : '没有账号？立即注册'}</button>
+    </form>`;
+    const form = main.querySelector('form');
+    form.querySelector('#switch-auth').onclick = () => showAuth(!register);
+    form.onsubmit = async event => {
+        event.preventDefault();
+        const submit = form.querySelector('[type=submit]');
+        const error = form.querySelector('.form-error');
+        const username = form.elements.username.value.trim();
+        const password = form.elements.password.value;
+        if (register && form.elements.confirm.value !== password) {
+            error.textContent = '两次输入的密码不一致。';
+            return;
+        }
+        submit.disabled = true;
         try {
+            await writeApi(register ? 'auth/register' : 'auth/login', 'POST', { username, password });
+            accountEvents.postMessage('changed');
+            location.reload();
+        } catch (problem) {
+            error.textContent = problem.message;
+            submit.disabled = false;
+        }
+    };
+}
+
+document.querySelector('#logout').onclick = async event => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+        await writeApi('auth/logout', 'POST');
+        accountEvents.postMessage('changed');
+        location.reload();
+    } catch {
+        announce('退出失败，请检查连接后重试。');
+        button.disabled = false;
+    }
+};
+
+async function load() {
+    if (location.protocol === 'file:') {
+        Object.assign(state, offlineDirectory());
+    } else {
+        try {
+            const response = await fetch('/api/me');
+            if (response.status === 401) return showAuth();
+            if (!response.ok) throw new Error();
+            profile = await response.json();
+            document.querySelector('#account-name').textContent = profile.displayName;
+            document.querySelector('.account').hidden = false;
             const [canteens, stalls, dishes, meals] = await Promise.all([
                 get('/api/canteens?includeArchived=true'), get('/api/stalls?includeArchived=true'),
                 getPages('/api/dishes'), getPages('/api/meals'),
             ]);
-            Object.assign(state, { canteens, stalls, dishes, meals });
-            state.online = true;
-            sample = false;
-        } catch (error) {
-            console.info('校园食记 API 读取失败，使用离线目录。', error.message);
+            Object.assign(state, { canteens, stalls, dishes, meals, online: true });
+        } catch {
+            main.innerHTML = '<p class="loading">连接失败，请检查本地服务后刷新页面。</p>';
+            return;
         }
     }
-    if (sample) Object.assign(state, offlineDirectory());
-    // Put the seed data in the same order in the offline and API previews.
     state.dishes.sort((a, b) => a.id - b.id);
-    document.querySelector('#source').textContent = sample ? '数据来源 · 离线目录' : '数据来源 · 本地食记';
+    document.querySelector('#source').textContent = state.online ? '数据来源 · 本地食记' : '数据来源 · 离线目录';
     main.removeAttribute('aria-busy');
     render();
 }
@@ -415,7 +484,7 @@ function showDish(dish, trigger, recommendation) {
         <div class="dialog-actions">
             <button class="button button--accent" type="button" data-action="record" data-id="${dish.id}">${icon('plus')} 记一餐</button>
             <button class="button" data-action="favorite" data-id="${dish.id}">${dish.favorite ? '取消收藏' : '收藏'}</button>
-            <button class="button" data-action="metadata" data-id="${dish.id}">分类与口味</button>
+            ${dish.editable ? `<button class="button" data-action="metadata" data-id="${dish.id}">分类与口味</button>` : ''}
             ${recommendation ? (recommendation.choices.length > 1 ? '<button type="button" class="button" id="next-choice">换一道</button>' : '') : `<button class="button" type="button" data-action="avoided" data-id="${dish.id}">${dish.avoided ? '取消踩雷' : '标记踩雷'}</button>`}
         </div>
         <section id="visits" aria-live="polite">正在读取用餐记录…</section>`, trigger);
@@ -465,7 +534,7 @@ function record(dish, trigger, stallId = dish?.stallId, adding = false) {
     const now = campusDate();
     openDialog(adding ? '添加菜品并记一餐' : '记一餐', `<form class="record-form" id="meal-form" data-stall="${stallId ?? ''}">
         ${stall ? `<p class="muted">${escape([canteen.name, stall.floor, stall.name].filter(Boolean).join(' · '))}</p>` : ''}
-        ${adding ? '<label class="field">菜品名称<input name="dishName" maxlength="80" required placeholder="例如：牛肉面"></label>' :
+        ${adding ? '<label class="field">菜品名称（名称、参考单价、分类和口味将共享）<input name="dishName" maxlength="80" required placeholder="例如：牛肉面"></label>' :
             `<label class="field">吃了什么<select name="dishId" required>${choices.map(entry => option(entry.id, stall ? entry.name : entry.name + ' · ' + place(entry), selected.id)).join('')}</select></label>`}
         ${adding ? metadataFields() : ''}
         <div class="fields">
@@ -498,7 +567,7 @@ function selectVariant(direction) {
 }
 
 async function writeApi(path, method, data) {
-    const response = await fetch('/api/' + path, {
+    const response = await apiFetch('/api/' + path, {
         method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
     });
     if (!response.ok) {
@@ -788,7 +857,7 @@ dialog.addEventListener('submit', async event => {
     error.textContent = '';
     let saved;
     try {
-        const response = await fetch(`/api/stalls/${stallId}/experiences`, { method: 'POST', body });
+        const response = await apiFetch(`/api/stalls/${stallId}/experiences`, { method: 'POST', body });
         if (!response.ok) {
             const problem = await response.json().catch(() => ({}));
             error.textContent = problem.message || '保存失败，请检查照片大小和输入内容。';

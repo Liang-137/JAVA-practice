@@ -42,7 +42,7 @@ public class ExperienceService {
 
     @Transactional(rollbackFor=IOException.class)
     public Entry save(long stallId, Input input, List<MultipartFile> photos) throws IOException {
-        db.require("SELECT id FROM stalls WHERE user_id=? AND id=? FOR UPDATE", Id.class, "档口", user.id(), stallId);
+        db.require("SELECT id FROM stalls WHERE user_id=? AND id=? FOR UPDATE", Id.class, "档口", CatalogService.CATALOG, stallId);
         long dishId = resolveDish(stallId, input);
         int quantity = input.quantity() == null ? 1 : input.quantity();
         var item = new MealItemInput(dishId, quantity, input.paidAmount(), input.rating(),
@@ -67,7 +67,7 @@ public class ExperienceService {
         if (input.dishName() == null || input.dishName().isBlank()) throw BusinessException.invalid("请填写菜名或选择已有菜品");
         String name = input.dishName().strip();
         var matches = db.query("SELECT id FROM dishes WHERE user_id=? AND stall_id=? AND name=?",
-                Id.class, user.id(), stallId, name);
+                Id.class, CatalogService.CATALOG, stallId, name);
         if (!matches.isEmpty()) return matches.get(0).id();
         int quantity = input.quantity() == null ? 1 : input.quantity();
         var price = input.paidAmount().divide(BigDecimal.valueOf(quantity), 2, java.math.RoundingMode.HALF_UP);

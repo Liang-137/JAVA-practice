@@ -35,8 +35,8 @@ public class RecommendationService {
             SELECT i.dish_id,d.flavors,COUNT(*) AS visits,CAST(MAX(m.eaten_at) AS DATE) AS last_visit,
                    COUNT(i.taste) AS ratings,COALESCE(SUM(i.taste),0) AS taste_sum
             FROM meal_items i JOIN meals m ON i.meal_id=m.id JOIN dishes d ON i.dish_id=d.id
-            WHERE m.user_id=? AND d.user_id=? GROUP BY i.dish_id,d.flavors
-            """, History.class, user.id(), user.id());
+            WHERE m.user_id=? AND d.user_id=1 GROUP BY i.dish_id,d.flavors
+            """, History.class, user.id());
         var byDish = new HashMap<Long, History>();
         var preferences = new HashMap<String, Taste>();
         for (var row : history) {

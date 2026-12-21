@@ -3,9 +3,10 @@ $ErrorActionPreference = 'Stop'
 $BaseUrl = $BaseUrl.TrimEnd('/')
 if ($PhotoPath -and -not (Test-Path -LiteralPath $PhotoPath -PathType Leaf)) { throw 'PhotoPath does not exist.' }
 
+$session = New-Object Microsoft.PowerShell.Commands.WebRequestSession
 function Invoke-FoodApi {
     param([string]$Method, [string]$Path, $Body = $null)
-    $request = @{ Method=$Method; Uri="$BaseUrl$Path" }
+    $request = @{ WebSession=$session; Method=$Method; Uri="$BaseUrl$Path" }
     if ($null -ne $Body) {
         $request.ContentType = 'application/json; charset=utf-8'
         $request.Body = [Text.Encoding]::UTF8.GetBytes(($Body | ConvertTo-Json -Depth 10))
@@ -16,6 +17,8 @@ function Invoke-FoodApi {
 Write-Host '1. 检查服务'
 Invoke-FoodApi 'GET' '/api/health' | Format-List
 $suffix = [guid]::NewGuid().ToString('N').Substring(0,6)
+$credential = Get-Credential -Message '请使用已注册的校园食记账号登录'
+Invoke-FoodApi 'POST' '/api/auth/login' @{username=$credential.UserName;password=$credential.GetNetworkCredential().Password} | Out-Null
 Write-Host '2. 新建食堂、档口和菜品（每次演示使用独立名称）'
 $canteen = Invoke-FoodApi 'POST' '/api/canteens' @{name="演示食堂-$suffix";location='校园东侧'}
 $stall = Invoke-FoodApi 'POST' '/api/stalls' @{canteenId=$canteen.id;name='家常菜档口'}
@@ -53,7 +56,8 @@ $result | ConvertTo-Json -Depth 5
 
 if ($PhotoPath) {
     Write-Host '7. 上传真实菜品照片'
-    & curl.exe --fail-with-body --silent --show-error -F "file=@$PhotoPath" "$BaseUrl/api/dishes/$($rice.id)/photos"
-    if ($LASTEXITCODE -ne 0) { throw 'Photo upload failed.' }
+    $photo = Get-Item -LiteralPath $PhotoPath
+    Invoke-RestMethod -WebSession $session -Method Post -Uri "$BaseUrl/api/dishes/$($rice.id)/photos" -Form @{ file=$photo }
 }
+Invoke-FoodApi 'POST' '/api/auth/logout' | Out-Null
 Write-Host "演示完成。记录已保存在数据库中；用餐 ID: $($meal.id)"
