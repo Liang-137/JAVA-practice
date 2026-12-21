@@ -17,8 +17,16 @@ function Invoke-FoodApi {
 Write-Host '1. 检查服务'
 Invoke-FoodApi 'GET' '/api/health' | Format-List
 $suffix = [guid]::NewGuid().ToString('N').Substring(0,6)
-$credential = Get-Credential -Message '请使用已注册的校园食记账号登录'
-Invoke-FoodApi 'POST' '/api/auth/login' @{username=$credential.UserName;password=$credential.GetNetworkCredential().Password} | Out-Null
+if ($env:GITHUB_ACTIONS -eq 'true') {
+    # The runner starts with a fresh database. Registration also creates a session.
+    $login = @{ username="demo-$suffix"; password=[guid]::NewGuid().ToString('N') }
+    Invoke-FoodApi 'POST' '/api/auth/register' $login | Out-Null
+    Invoke-FoodApi 'POST' '/api/auth/logout' | Out-Null
+} else {
+    $credential = Get-Credential -Message '请使用已注册的校园食记账号登录'
+    $login = @{ username=$credential.UserName; password=$credential.GetNetworkCredential().Password }
+}
+Invoke-FoodApi 'POST' '/api/auth/login' $login | Out-Null
 Write-Host '2. 新建食堂、档口和菜品（每次演示使用独立名称）'
 $canteen = Invoke-FoodApi 'POST' '/api/canteens' @{name="演示食堂-$suffix";location='校园东侧'}
 $stall = Invoke-FoodApi 'POST' '/api/stalls' @{canteenId=$canteen.id;name='家常菜档口'}
