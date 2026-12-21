@@ -19,7 +19,7 @@ public class InsightsService {
     public InsightsService(FoodRepository db, CurrentUser user) { this.db = db; this.user = user; }
 
     public enum RankingMetric { OVERALL, TASTE, VALUE, PORTION, RECOMMENDATION }
-    public record RankRow(long dishId, String name, BigDecimal score, int ratingCount, Long photoId) { }
+    public record RankRow(long dishId, String name, BigDecimal score, int ratingCount, String photoUrl) { }
     public List<RankEntry> ranking(RankingMetric metric, int limit) {
         if (limit < 1 || limit > 100) throw BusinessException.invalid("limit 必须在 1～100 之间");
         String scoreExpression = switch (metric) {
@@ -31,17 +31,17 @@ public class InsightsService {
         };
         String sql = """
             SELECT d.id AS dish_id,d.name,AVG(%s) AS score,COUNT(*) AS rating_count,
-              (SELECT MAX(p.id) FROM dish_photos p WHERE p.dish_id=d.id AND p.user_id=d.user_id) AS photo_id
+              %s
             FROM meal_items i JOIN meals e ON e.id=i.meal_id JOIN dishes d ON d.id=i.dish_id
             WHERE e.user_id=? AND d.user_id=? AND i.taste IS NOT NULL
             GROUP BY d.id,d.name,d.user_id
             ORDER BY score DESC,rating_count DESC,d.id ASC LIMIT ?
-            """.formatted(scoreExpression);
+            """.formatted(scoreExpression, FoodRepository.COVER_SQL);
         var rows = db.query(sql, RankRow.class, user.id(), user.id(), limit);
         return IntStream.range(0, rows.size()).mapToObj(i -> {
             var row = rows.get(i);
             return new RankEntry(i + 1, row.dishId(), row.name(), row.score().setScale(2, RoundingMode.HALF_UP),
-                    row.ratingCount(), row.photoId() == null ? null : "/api/photos/" + row.photoId() + "/content");
+                    row.ratingCount(), row.photoUrl());
         }).toList();
     }
 

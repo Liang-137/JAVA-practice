@@ -151,8 +151,12 @@ class FoodDiaryIntegrationTest {
     @Autowired ExperienceService experiences;
 
     @Test void experiencesReuseOnlyTheSameStallDishAndKeepPhotosPerVisit() throws Exception {
-        var input = new ExperienceService.Input(null, "拉面", meal(2).eatenAt(), MealType.LUNCH, BigDecimal.TEN, null, null, null);
+        var input = new ExperienceService.Input(null, "拉面", meal(2).eatenAt(), MealType.LUNCH, BigDecimal.TEN, null, null, null, "面食", List.of("微辣"));
         var first = experiences.save(stallId, input, List.of(png(), png()));
+        var created = catalog.dish(first.item().dishId());
+        assertThat(created.category()).isEqualTo("面食");
+        assertThat(created.flavors()).containsExactly("微辣");
+        assertThat(created.photoUrl()).isEqualTo(first.photos().get(0));
         var second = experiences.save(stallId, input, List.of(png()));
         long dishId = first.item().dishId();
         assertThat(second.item().dishId()).isEqualTo(dishId);
@@ -168,12 +172,14 @@ class FoodDiaryIntegrationTest {
         var url = first.photos().get(0);
         long photoId = Long.parseLong(url.substring(url.lastIndexOf('/') + 1));
         assertThat(experiences.image(photoId).imageData()).isEqualTo(png().getBytes());
+        assertThat(catalog.dish(dishId).photoUrl()).isEqualTo(first.photos().get(0));
         meals.delete(first.mealId());
+        assertThat(catalog.dish(dishId).photoUrl()).isEqualTo(second.photos().get(0));
         assertThatThrownBy(() -> experiences.image(photoId)).isInstanceOf(BusinessException.class);
     }
 
     @Test void invalidExperiencePhotoRollsBackNewDishAndMeal() {
-        var input = new ExperienceService.Input(null, "拉面", meal(2).eatenAt(), MealType.LUNCH, BigDecimal.TEN, null, null, null);
+        var input = new ExperienceService.Input(null, "拉面", meal(2).eatenAt(), MealType.LUNCH, BigDecimal.TEN, null, null, null, "面食", List.of("微辣"));
         assertThatThrownBy(() -> experiences.save(stallId, input, List.of(png(), new MockMultipartFile("photos", new byte[0]))))
                 .isInstanceOf(BusinessException.class);
         assertThat(meals.list(null, null, 1, 20).total()).isZero();

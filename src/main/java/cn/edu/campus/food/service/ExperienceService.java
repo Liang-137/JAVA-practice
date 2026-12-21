@@ -21,7 +21,9 @@ public class ExperienceService {
     public record Input(@Positive Long dishId, @Size(max=80) String dishName,
                         @NotNull @PastOrPresent LocalDateTime eatenAt, @NotNull MealType mealType,
                         @NotNull @DecimalMin("0") @Digits(integer=6,fraction=2) BigDecimal paidAmount,
-                        @Min(1) @Max(100) Integer quantity, @Valid RatingInput rating, @Size(max=1000) String comment) {}
+                        @Min(1) @Max(100) Integer quantity, @Valid RatingInput rating, @Size(max=1000) String comment,
+                        @Size(max=30) String category,
+                        @Size(max=8) List<@NotBlank @Size(max=30) @Pattern(regexp="[^,]+") String> flavors) {}
     public record Id(long id) {}
     public record Entry(long mealId, LocalDateTime eatenAt, MealItem item, List<String> photos) {}
     public record ImageData(String contentType, byte[] imageData) {}
@@ -69,7 +71,9 @@ public class ExperienceService {
         if (!matches.isEmpty()) return matches.get(0).id();
         int quantity = input.quantity() == null ? 1 : input.quantity();
         var price = input.paidAmount().divide(BigDecimal.valueOf(quantity), 2, java.math.RoundingMode.HALF_UP);
-        return catalog.createDish(new DishInput(stallId, name, price, "未分类", List.of())).id();
+        String category = input.category() == null || input.category().isBlank() ? "未分类" : input.category();
+        var flavors = input.flavors() == null ? List.<String>of() : input.flavors();
+        return catalog.createDish(new DishInput(stallId, name, price, category, flavors)).id();
     }
 
     private Entry entry(Meal meal, long dishId) {

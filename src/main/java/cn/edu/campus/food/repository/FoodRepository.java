@@ -53,6 +53,17 @@ public class FoodRepository {
         return query(sql + " ORDER BY s.id", Stall.class, args.toArray());
     }
 
+    public static final String COVER_SQL = """
+        COALESCE(
+          (SELECT CONCAT('/api/experience-photos/',p.id) FROM experience_photos p
+           JOIN meals visit ON visit.id=p.meal_id
+           WHERE p.dish_id=d.id AND visit.user_id=d.user_id
+           ORDER BY visit.eaten_at DESC,visit.id DESC,p.id LIMIT 1),
+          (SELECT CONCAT('/api/photos/',p.id,'/content') FROM dish_photos p
+           WHERE p.dish_id=d.id AND p.user_id=d.user_id ORDER BY p.id DESC LIMIT 1)
+        ) AS photo_url
+        """;
+
     private static final String DISH_SELECT = """
         SELECT d.id,d.stall_id,s.canteen_id,d.name,d.price,d.category,d.flavors,d.active,
           (d.active AND s.active AND c.active) AS available,
@@ -60,20 +71,19 @@ public class FoodRepository {
           (SELECT ROUND(AVG((i.taste+i.value_score+i.portion+i.recommendation)/4.0),2)
              FROM meal_items i JOIN meals e ON e.id=i.meal_id
              WHERE i.dish_id=d.id AND e.user_id=d.user_id AND i.taste IS NOT NULL) AS score,
-          (SELECT p.id FROM dish_photos p WHERE p.dish_id=d.id AND p.user_id=d.user_id ORDER BY p.id DESC LIMIT 1) AS photo_id
+          %s
         FROM dishes d JOIN stalls s ON s.id=d.stall_id JOIN canteens c ON c.id=s.canteen_id
         LEFT JOIN dish_marks m ON m.dish_id=d.id AND m.user_id=d.user_id
         WHERE d.user_id=?
-        """;
+        """.formatted(COVER_SQL);
 
     private final RowMapper<Dish> dishMapper = (rs, row) -> {
-        Long photo = rs.getObject("photo_id", Long.class);
         String flavors = rs.getString("flavors");
         return new Dish(rs.getLong("id"), rs.getLong("stall_id"), rs.getLong("canteen_id"),
                 rs.getString("name"), rs.getBigDecimal("price"), rs.getString("category"),
                 flavors.isEmpty() ? List.of() : List.of(flavors.split(",")), rs.getBoolean("active"),
                 rs.getBoolean("available"), rs.getBoolean("favorite"), rs.getBoolean("avoided"),
-                rs.getBigDecimal("score"), photo == null ? null : "/api/photos/" + photo + "/content");
+                rs.getBigDecimal("score"), rs.getString("photo_url"));
     };
 
     public Dish dish(long user, long id) {

@@ -222,3 +222,7 @@ dialog::backdrop { background: rgb(120 88 55 / 24%); }
 .visit-images img { width: 96px; height: 96px; object-fit: cover; border-radius: 10px; }
 .record-form, .record-form .field { min-width: 0; }
 .record-form input, .record-form select { max-width: 100%; }
+
+.visit-actions { display: flex; flex-wrap: wrap; gap: 14px; margin: 8px 0; }
+.visit-actions [data-action="delete-meal"] { color: #a33c27; }
+.record-form [data-item] .fields { margin-bottom: 10px; }
