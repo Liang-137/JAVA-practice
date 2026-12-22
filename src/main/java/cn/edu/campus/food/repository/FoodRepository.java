@@ -16,6 +16,9 @@ public class FoodRepository {
     public FoodRepository(JdbcTemplate jdbc) { this.jdbc = jdbc; }
 
     public int update(String sql, Object... args) { return jdbc.update(sql, args); }
+    public long count(String sql, Object... args) {
+        return Objects.requireNonNull(jdbc.queryForObject(sql, Long.class, args));
+    }
     public long insert(String sql, Object... args) {
         var holder = new GeneratedKeyHolder();
         jdbc.update(connection -> {
@@ -144,9 +147,11 @@ public class FoodRepository {
         }, id);
     }
     public Meal meal(long user, long id) {
-        var header = mealHeader(user, id);
-        var items = mealItems(id);
+        return meal(mealHeader(user, id));
+    }
+    public Meal meal(MealHeader header) {
+        var items = mealItems(header.id());
         var total = items.stream().map(MealItem::paidAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
-        return new Meal(id, header.eatenAt(), header.mealType(), header.note(), total, items);
+        return new Meal(header.id(), header.eatenAt(), header.mealType(), header.note(), total, items);
     }
 }

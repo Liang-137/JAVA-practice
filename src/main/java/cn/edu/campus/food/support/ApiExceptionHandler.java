@@ -50,7 +50,7 @@ public class ApiExceptionHandler {
     }
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     ResponseEntity<ErrorBody> upload(MaxUploadSizeExceededException ex) {
-        return error(HttpStatus.PAYLOAD_TOO_LARGE, "FILE_TOO_LARGE", "单张照片不能超过 5MB");
+        return error(HttpStatus.PAYLOAD_TOO_LARGE, "FILE_TOO_LARGE", "单张照片不能超过 5MB，整个请求不能超过 6MB");
     }
     @ExceptionHandler(NoResourceFoundException.class)
     ResponseEntity<ErrorBody> notFound(NoResourceFoundException ex) {

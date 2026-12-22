@@ -21,8 +21,28 @@ public class ExperienceController {
     @PostMapping(value="/stalls/{stallId}/experiences", consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
     @ResponseStatus(HttpStatus.CREATED)
     public Entry save(@PathVariable long stallId, @RequestPart("record") @Valid Input input,
-                      @RequestPart(value="photos", required=false) List<MultipartFile> photos) throws IOException {
-        return service.save(stallId, input, photos == null ? List.of() : photos);
+                      @RequestPart(value="photos", required=false) List<MultipartFile> photos,
+                      @RequestHeader(value="Idempotency-Key", required=false) String key) throws IOException {
+        return service.save(stallId, input, photos == null ? List.of() : photos, key);
+    }
+
+    @PostMapping(value="/meals/{mealId}/dishes/{dishId}/photos", consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
+    @ResponseStatus(HttpStatus.CREATED)
+    public Entry addPhotos(@PathVariable long mealId, @PathVariable long dishId,
+                           @RequestPart("photos") List<MultipartFile> photos) throws IOException {
+        return service.addPhotos(mealId, dishId, photos);
+    }
+
+    @PutMapping(value="/experience-photos/{id}", consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void replacePhoto(@PathVariable long id, @RequestPart("file") MultipartFile file) throws IOException {
+        service.replacePhoto(id, file);
+    }
+
+    @DeleteMapping("/experience-photos/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deletePhoto(@PathVariable long id) {
+        service.deletePhoto(id);
     }
 
     @GetMapping("/dishes/{dishId}/experiences")

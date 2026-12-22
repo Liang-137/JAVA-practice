@@ -333,6 +333,168 @@ class FoodDiaryIntegrationTest {
             for (var result : executor.invokeAll(tasks)) assertThat(result.get()).isEqualTo(200);
         } finally { executor.shutdownNow(); }
     }
+    HttpResponse<String> send(String method, String path, String key, String type, byte[] body) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .timeout(Duration.ofSeconds(15)).header("Content-Type", type);
+        if (key != null) request.header("Idempotency-Key", key);
+        return HTTP.send(request.method(method, HttpRequest.BodyPublishers.ofByteArray(body)).build(),
+                HttpResponse.BodyHandlers.ofString());
+    }
+
+    HttpResponse<String> multipart(String method, String path, String key, String record, byte[]... files) throws Exception {
+        var bytes = new ByteArrayOutputStream();
+        var out = new DataOutputStream(bytes);
+        if (record != null) {
+            out.writeBytes("--testBoundary\r\nContent-Disposition: form-data; name=\"record\"\r\nContent-Type: application/json\r\n\r\n");
+            out.write(record.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            out.writeBytes("\r\n");
+        }
+        String field = method.equals("PUT") ? "file" : "photos";
+        for (byte[] file : files) {
+            out.writeBytes("--testBoundary\r\nContent-Disposition: form-data; name=\"" + field
+                    + "\"; filename=\"photo.png\"\r\nContent-Type: image/png\r\n\r\n");
+            out.write(file);
+            out.writeBytes("\r\n");
+        }
+        out.writeBytes("--testBoundary--\r\n");
+        return send(method, path, key, "multipart/form-data; boundary=testBoundary", bytes.toByteArray());
+    }
+
+    @Test void concurrentMealRetriesChargeOnceAndNeverReviveDeletedMeals() throws Exception {
+        long id = dish("盖饭", "10", "清淡").id();
+        String body = """
+                {"eatenAt":"2020-01-02T12:00:00","mealType":"LUNCH","note":"",
+                 "items":[{"dishId":%d,"quantity":1,"paidAmount":10,"comment":""}]}
+                """.formatted(id);
+        Callable<HttpResponse<String>> submit = () -> send("POST", "/api/meals", "same", "application/json", body.getBytes());
+        var pool = Executors.newFixedThreadPool(3);
+        try {
+            var results = pool.invokeAll(List.of(submit, submit, submit));
+            for (var result : results) assertThat(result.get().statusCode()).isEqualTo(201);
+            assertThat(insights.monthly(YearMonth.of(2020,1)).totalAmount()).isEqualByComparingTo("10");
+            assertThat(results.get(1).get().body()).isEqualTo(results.get(0).get().body());
+        } finally { pool.shutdownNow(); }
+        assertThat(send("POST", "/api/meals", "same", "application/json",
+                body.replace("Amount\":10", "Amount\":15").getBytes()).statusCode()).isEqualTo(409);
+        meals.delete(meals.list(null,null,1,1).items().get(0).id());
+        assertThat(submit.call().statusCode()).isEqualTo(409);
+        user.current.set(2);
+        assertThat(submit.call().statusCode()).isEqualTo(201);
+        assertThat(meals.list(null,null,1,1).total()).isEqualTo(1);
+    }
+
+    String visit() {
+        return """
+                {"dishName":"  米线 ","eatenAt":"2020-01-02T12:00:00","mealType":"LUNCH","paidAmount":12}
+                """;
+    }
+
+    @Test void experienceRetriesKeepOnePhotoAndFailedUploadsCanRetry() throws Exception {
+        String path = "/api/stalls/" + stallId + "/experiences";
+        var image = png().getBytes();
+        assertThat(multipart("POST", path, "visit", visit(), image, new byte[]{1}).statusCode()).isEqualTo(400);
+        var saved = multipart("POST", path, "visit", visit(), image);
+        assertThat(saved.statusCode()).isEqualTo(201);
+        assertThat(saved.body()).contains("\"dishReused\":false");
+        assertThat(multipart("POST", path, "visit", visit(), image).body()).isEqualTo(saved.body());
+        assertThat(multipart("POST", path, "visit", visit(), image, image).statusCode()).isEqualTo(409);
+        var all = meals.list(null, null, 1, 10);
+        assertThat(all.total()).isEqualTo(1);
+        assertThat(experiences.history(all.items().get(0).items().get(0).dishId(),1,10)
+                .items().get(0).photos()).hasSize(1);
+    }
+
+    @Test void sharedNameReuseIsExplicitAndArchivedDishesStayArchived() throws Exception {
+        String path = "/api/stalls/" + stallId + "/experiences";
+        var existing = dish("米线","18","酸辣");
+        var result = multipart("POST",path,null,visit());
+        assertThat(result.statusCode()).isEqualTo(201);
+        assertThat(result.body()).contains("\"dishReused\":true");
+        assertThat(catalog.dish(existing.id()).price()).isEqualByComparingTo("18");
+        catalog.archiveDish(existing.id());
+        var blocked = multipart("POST",path,null,visit());
+        assertThat(blocked.statusCode()).isEqualTo(409);
+        assertThat(blocked.body()).contains("DISH_ARCHIVED");
+        assertThat(meals.list(null,null,1,1).total()).isEqualTo(1);
+        assertThat(catalog.dish(existing.id()).active()).isFalse();
+    }
+
+    @Test void visitPhotosCanBeAddedReplacedAndRemovedWithoutChangingTheMeal() throws Exception {
+        var rice = dish("饭","10","清淡");
+        var first = experiences.save(stallId,new ExperienceService.Input(rice.id(),null,meal(1).eatenAt(),
+                MealType.LUNCH,BigDecimal.TEN,1,null,null,null,null), List.of(png()));
+        var saved = meals.create(meal(2,item(rice.id(),"10",5)));
+        String path = "/api/meals/" + saved.id() + "/dishes/" + rice.id() + "/photos";
+        byte[] image = png().getBytes();
+        long otherId = dish("粥","6","清淡").id();
+        assertThat(multipart("POST","/api/meals/" + saved.id() + "/dishes/" + otherId + "/photos",
+                null,null,image).statusCode()).isEqualTo(404);
+        assertThat(multipart("POST",path,null,null,image,new byte[]{1}).statusCode()).isEqualTo(400);
+        assertThat(catalog.dish(rice.id()).photoUrl()).isEqualTo(first.photos().get(0));
+        assertThat(multipart("POST",path,null,null,image,image).statusCode()).isEqualTo(201);
+        var urls = experiences.history(rice.id(),1,10).items().get(0).photos();
+        assertThat(urls).hasSize(2);
+        String url = urls.get(0);
+        assertThat(catalog.dish(rice.id()).photoUrl()).isEqualTo(url);
+        var jpeg = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(3,3,BufferedImage.TYPE_INT_RGB),"jpeg",jpeg);
+        assertThat(multipart("PUT",url,null,null,jpeg.toByteArray()).statusCode()).isEqualTo(204);
+        assertThat(multipart("PUT",url,null,null,new byte[]{1}).statusCode()).isEqualTo(400);
+        assertThat(request("GET",url,null).headers().firstValue("Content-Type")).contains("image/jpeg");
+        user.current.set(2);
+        assertThat(multipart("POST",path,null,null,image).statusCode()).isEqualTo(404);
+        assertThat(multipart("PUT",url,null,null,image).statusCode()).isEqualTo(404);
+        assertThat(request("DELETE",url,null).statusCode()).isEqualTo(404);
+        assertThat(request("GET",url,null).statusCode()).isEqualTo(404);
+        user.current.set(1);
+        assertThat(request("DELETE",url,null).statusCode()).isEqualTo(204);
+        assertThat(catalog.dish(rice.id()).photoUrl()).isEqualTo(urls.get(1));
+        assertThat(request("DELETE",urls.get(1),null).statusCode()).isEqualTo(204);
+        assertThat(catalog.dish(rice.id()).photoUrl()).isEqualTo(first.photos().get(0));
+        assertThat(meals.get(saved.id())).isEqualTo(saved);
+    }
+
+    @Test void simultaneousWholeMealEditsNeverMergeTwoDifferentOrders() throws Exception {
+        var original = dish("原菜", "10", "清淡");
+        var saved = meals.create(meal(1, item(original.id(),"10",null)));
+        var orders = new ArrayList<Callable<Meal>>();
+        for (int i = 1; i <= 6; i++) {
+            var next = dish("新菜" + i, "12", "清淡");
+            var input = meal(i, item(next.id(),"12",5));
+            orders.add(() -> meals.update(saved.id(), input));
+        }
+        var pool = Executors.newFixedThreadPool(6);
+        try {
+            for (var result : pool.invokeAll(orders)) assertThat(result.get().items()).hasSize(1);
+            assertThat(meals.get(saved.id()).items()).hasSize(1);
+            assertThat(insights.monthly(YearMonth.of(2020,1)).totalAmount()).isEqualByComparingTo("12");
+        } finally { pool.shutdownNow(); }
+    }
+
+    @Test void historyPagesRespectFiltersTieBreaksAndEmptyPages() {
+        long id = dish("炒饭", "8", "清淡").id();
+        var other = dish("汤", "2", "清淡");
+        var first = meals.create(meal(1,item(id,"8",null),item(other.id(),"2",null)));
+        meals.create(meal(1,item(id,"7",null)));
+        meals.create(meal(2,item(other.id(),"2",null)));
+        var page = meals.list(YearMonth.of(2020,1), id, 2, 1);
+        assertThat(page.total()).isEqualTo(2);
+        assertThat(page.items()).containsExactly(first);
+        assertThat(experiences.history(id,2,1).items().get(0).mealId()).isEqualTo(first.id());
+        var empty = meals.list(null,id,Integer.MAX_VALUE,100);
+        assertThat(empty.total()).isEqualTo(2);
+        assertThat(empty.items()).isEmpty();
+    }
+
+    @Test void oversizedPhotoRequestsAreRejectedBeforeWriting() throws Exception {
+        String path = "/api/stalls/" + stallId + "/experiences";
+        var part = new byte[3 * 1024 * 1024];
+        var response = multipart("POST",path,null,visit(),part,part);
+        assertThat(response.statusCode()).isEqualTo(413);
+        assertThat(response.body()).contains("FILE_TOO_LARGE","6MB");
+        assertThat(meals.list(null,null,1,1).total()).isZero();
+    }
+
     HttpResponse<String> request(String method,String path,String body) throws Exception {
         var builder = HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+path)).timeout(Duration.ofSeconds(15));
         if (body != null) builder.header("Content-Type","application/json");

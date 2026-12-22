@@ -7,6 +7,7 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import java.net.CookieManager;
 import java.net.URI;
 import java.net.http.*;
+import java.time.Duration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -17,12 +18,14 @@ class AccountIntegrationTest {
     @LocalServerPort int port;
 
     private HttpClient browser() {
-        return HttpClient.newBuilder().cookieHandler(new CookieManager()).build();
+        return HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
+                .proxy(HttpClient.Builder.NO_PROXY).connectTimeout(Duration.ofSeconds(5))
+                .cookieHandler(new CookieManager()).build();
     }
 
     private String call(HttpClient browser, String method, String path, String body, int status) throws Exception {
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/" + path))
-                .header("Content-Type", "application/json")
+                .timeout(Duration.ofSeconds(15)).header("Content-Type", "application/json")
                 .method(method, HttpRequest.BodyPublishers.ofString(body)).build();
         var result = browser.send(request, HttpResponse.BodyHandlers.ofString());
         assertThat(result.statusCode()).as(path + " " + result.body()).isEqualTo(status);
