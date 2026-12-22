@@ -47,6 +47,20 @@ public class CatalogController {
     @PostMapping("/stalls/{id}/restore") @ResponseStatus(HttpStatus.NO_CONTENT)
     public void restoreStall(@PathVariable long id) { service.restoreStall(id); }
 
+    @GetMapping("/merchants") public List<Merchant> merchants(@RequestParam(defaultValue = "false") boolean includeArchived) {
+        return service.merchants(includeArchived);
+    }
+    @GetMapping("/merchants/{id}") public Merchant merchant(@PathVariable long id) { return service.merchant(id); }
+    @PostMapping("/merchants") @ResponseStatus(HttpStatus.CREATED)
+    public Merchant createMerchant(@Valid @RequestBody MerchantInput input) { return service.createMerchant(input); }
+    @PutMapping("/merchants/{id}") public Merchant updateMerchant(@PathVariable long id, @Valid @RequestBody MerchantInput input) {
+        return service.updateMerchant(id, input);
+    }
+    @DeleteMapping("/merchants/{id}") @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void archiveMerchant(@PathVariable long id) { service.setMerchantActive(id, false); }
+    @PostMapping("/merchants/{id}/restore") @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void restoreMerchant(@PathVariable long id) { service.setMerchantActive(id, true); }
+
     @GetMapping("/dishes") public Page<Dish> dishes(@Valid @ModelAttribute DishQuery query,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {

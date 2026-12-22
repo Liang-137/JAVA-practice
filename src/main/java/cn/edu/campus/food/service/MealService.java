@@ -63,7 +63,7 @@ public class MealService {
         for (var item : items) {
             if (!seen.add(item.dishId())) throw BusinessException.invalid("同一餐中菜品不能重复，请通过 quantity 合并份数");
             var dish = db.dish(user.id(), item.dishId());
-            if (!dish.available() && !originalNames.containsKey(dish.id())) throw BusinessException.invalid("不能为已归档的食堂、档口或菜品新增用餐记录");
+            if (!dish.available() && !originalNames.containsKey(dish.id())) throw BusinessException.invalid("不能为已归档的食堂、档口、外卖商家或菜品新增用餐记录");
             var rating = item.rating();
             db.update("""
                 MERGE INTO meal_items(meal_id,dish_id,dish_name,quantity,paid_amount,taste,value_score,portion,recommendation,comment)
@@ -78,6 +78,9 @@ public class MealService {
             throw BusinessException.missing("用餐记录");
     }
     public Page<Meal> list(YearMonth month, Long dishId, Integer page, Integer size) {
+        return list(month, dishId, page, size, null);
+    }
+    public Page<Meal> list(YearMonth month, Long dishId, Integer page, Integer size, Source source) {
         int p = page == null ? 1 : page, s = size == null ? 20 : size;
         if (p < 1 || s < 1 || s > 100) throw BusinessException.invalid("page 必须 >=1，size 必须在 1～100 之间");
         var args = new ArrayList<Object>(); args.add(user.id());
@@ -86,10 +89,15 @@ public class MealService {
             sql += " AND e.eaten_at>=? AND e.eaten_at<?";
             args.add(month.atDay(1).atStartOfDay()); args.add(month.plusMonths(1).atDay(1).atStartOfDay());
         }
-        if (dishId != null) {
-            db.dish(user.id(), dishId);
-            sql += " AND EXISTS(SELECT 1 FROM meal_items i WHERE i.meal_id=e.id AND i.dish_id=?)";
-            args.add(dishId);
+        if (dishId != null || source != null) {
+            sql += " AND EXISTS(SELECT 1 FROM meal_items i JOIN dishes d ON d.id=i.dish_id WHERE i.meal_id=e.id"
+                    + FoodRepository.sourceFilter(source);
+            if (dishId != null) {
+                db.dish(user.id(), dishId);
+                sql += " AND i.dish_id=?";
+                args.add(dishId);
+            }
+            sql += ")";
         }
         long total = db.count("SELECT COUNT(*)" + sql, args.toArray());
         long offset = ((long)p - 1) * s;

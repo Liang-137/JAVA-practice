@@ -56,6 +56,21 @@ public class FoodRepository {
         return query(sql + " ORDER BY s.id", Stall.class, args.toArray());
     }
 
+    public Merchant merchant(long user, long id) {
+        return require("SELECT id,name,active,(creator_id=?) AS editable FROM delivery_merchants WHERE id=?",
+                Merchant.class, "外卖商家", user, id);
+    }
+
+    public List<Merchant> merchants(long user, boolean archived) {
+        return query("SELECT id,name,active,(creator_id=?) AS editable FROM delivery_merchants "
+                + (archived ? "" : "WHERE active=TRUE ") + "ORDER BY id", Merchant.class, user);
+    }
+
+    public static String sourceFilter(Source source) {
+        if (source == null) return "";
+        return source == Source.DELIVERY ? " AND d.merchant_id IS NOT NULL" : " AND d.stall_id IS NOT NULL";
+    }
+
     public static final String COVER_SQL = """
         COALESCE(
           (SELECT CONCAT('/api/experience-photos/',p.id) FROM experience_photos p
@@ -67,22 +82,26 @@ public class FoodRepository {
         ) AS photo_url
         """;
 
+    private static final String AVAILABLE = "(d.active AND CASE WHEN d.merchant_id IS NULL THEN s.active AND c.active ELSE mrc.active END)";
     private static final String DISH_SELECT = """
-        SELECT (d.creator_id=?) AS editable,d.id,d.stall_id,s.canteen_id,d.name,d.price,d.category,d.flavors,d.active,
-          (d.active AND s.active AND c.active) AS available,
+        SELECT (d.creator_id=?) AS editable,d.id,d.stall_id,s.canteen_id,d.merchant_id,mrc.name AS merchant_name,
+          d.name,d.price,d.category,d.flavors,d.active,%s AS available,
           COALESCE(m.favorite,FALSE) AS favorite, COALESCE(m.avoided,FALSE) AS avoided,
           (SELECT ROUND(AVG((i.taste+i.value_score+i.portion+i.recommendation)/4.0),2)
              FROM meal_items i JOIN meals e ON e.id=i.meal_id
              WHERE i.dish_id=d.id AND e.user_id=? AND i.taste IS NOT NULL) AS score,
           %s
-        FROM dishes d JOIN stalls s ON s.id=d.stall_id JOIN canteens c ON c.id=s.canteen_id
+        FROM dishes d LEFT JOIN stalls s ON s.id=d.stall_id LEFT JOIN canteens c ON c.id=s.canteen_id
+        LEFT JOIN delivery_merchants mrc ON mrc.id=d.merchant_id
         LEFT JOIN dish_marks m ON m.dish_id=d.id AND m.user_id=?
         WHERE d.user_id=1
-        """.formatted(COVER_SQL);
+        """.formatted(AVAILABLE, COVER_SQL);
 
     private final RowMapper<Dish> dishMapper = (rs, row) -> {
         String flavors = rs.getString("flavors");
-        return new Dish(rs.getLong("id"), rs.getLong("stall_id"), rs.getLong("canteen_id"),
+        Long merchant = rs.getObject("merchant_id", Long.class);
+        return new Dish(rs.getLong("id"), rs.getObject("stall_id", Long.class), rs.getObject("canteen_id", Long.class),
+                merchant, rs.getString("merchant_name"), merchant == null ? Source.CANTEEN : Source.DELIVERY,
                 rs.getString("name"), rs.getBigDecimal("price"), rs.getString("category"),
                 flavors.isEmpty() ? List.of() : List.of(flavors.split(",")), rs.getBoolean("active"),
                 rs.getBoolean("available"), rs.getBoolean("favorite"), rs.getBoolean("avoided"),
@@ -97,12 +116,15 @@ public class FoodRepository {
         var sql = new StringBuilder(DISH_SELECT);
         var args = new ArrayList<Object>();
         Collections.addAll(args, user, user, user, user, user);
-        if (!Boolean.TRUE.equals(q.includeArchived())) sql.append(" AND d.active=TRUE AND s.active=TRUE AND c.active=TRUE");
+        if (!Boolean.TRUE.equals(q.includeArchived())) sql.append(" AND ").append(AVAILABLE);
+        sql.append(sourceFilter(q.source()));
+        filter(sql, args, " AND d.merchant_id=?", q.merchantId());
         filter(sql, args, " AND s.canteen_id=?", q.canteenId());
         filter(sql, args, " AND d.stall_id=?", q.stallId());
         if (q.keyword() != null && !q.keyword().isBlank()) {
-            sql.append(" AND (LOCATE(LOWER(?),LOWER(d.name))>0 OR LOCATE(LOWER(?),LOWER(s.name))>0 OR LOCATE(LOWER(?),LOWER(c.name))>0)");
-            Collections.addAll(args, q.keyword().strip(), q.keyword().strip(), q.keyword().strip());
+            sql.append(" AND (LOCATE(LOWER(?),LOWER(d.name))>0 OR LOCATE(LOWER(?),LOWER(s.name))>0"
+                    + " OR LOCATE(LOWER(?),LOWER(c.name))>0 OR LOCATE(LOWER(?),LOWER(mrc.name))>0)");
+            args.addAll(Collections.nCopies(4, q.keyword().strip()));
         }
         filter(sql, args, " AND d.category=?", trim(q.category()));
         filter(sql, args, " AND LOCATE(CONCAT(',',?,','),CONCAT(',',d.flavors,','))>0", trim(q.flavor()));
@@ -138,12 +160,20 @@ public class FoodRepository {
                 MealHeader.class, "用餐记录", user, id);
     }
     public List<MealItem> mealItems(long id) {
-        return jdbc.query("SELECT * FROM meal_items WHERE meal_id=? ORDER BY id", (rs, row) -> {
+        return jdbc.query("""
+                SELECT i.*,d.stall_id,d.merchant_id,m.name AS merchant_name
+                FROM meal_items i JOIN dishes d ON d.id=i.dish_id
+                LEFT JOIN delivery_merchants m ON m.id=d.merchant_id
+                WHERE i.meal_id=? ORDER BY i.id
+                """, (rs, row) -> {
             Integer taste = rs.getObject("taste", Integer.class);
             Rating rating = taste == null ? null : new Rating(taste, rs.getObject("value_score", Integer.class),
                     rs.getObject("portion", Integer.class), rs.getObject("recommendation", Integer.class));
+            Long merchant = rs.getObject("merchant_id", Long.class);
             return new MealItem(rs.getLong("dish_id"), rs.getString("dish_name"), rs.getInt("quantity"),
-                    rs.getBigDecimal("paid_amount"), rating, rs.getString("comment"));
+                    rs.getBigDecimal("paid_amount"), rating, rs.getString("comment"),
+                    merchant == null ? Source.CANTEEN : Source.DELIVERY, rs.getObject("stall_id", Long.class),
+                    merchant, rs.getString("merchant_name"));
         }, id);
     }
     public Meal meal(long user, long id) {

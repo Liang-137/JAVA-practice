@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.ThreadLocalRandom;
 
 @Service
@@ -72,25 +73,59 @@ public class CatalogService {
         requireActiveCanteen(stall(id).canteenId());
         updateOwned("UPDATE stalls SET active=TRUE WHERE id=? AND creator_id=?", id, user.id());
     }
+    public List<Merchant> merchants(boolean archived) { return db.merchants(user.id(), archived); }
+    public Merchant merchant(long id) { return db.merchant(user.id(), id); }
+    public Merchant createMerchant(MerchantInput input) {
+        long id = db.insert("INSERT INTO delivery_merchants(creator_id,name) VALUES(?,?)", user.id(), input.name().strip());
+        return merchant(id);
+    }
+    public Merchant updateMerchant(long id, MerchantInput input) {
+        merchant(id);
+        updateOwned("UPDATE delivery_merchants SET name=? WHERE id=? AND creator_id=?", input.name().strip(), id, user.id());
+        return merchant(id);
+    }
+    public void setMerchantActive(long id, boolean active) {
+        merchant(id);
+        updateOwned("UPDATE delivery_merchants SET active=? WHERE id=? AND creator_id=?", active, id, user.id());
+    }
+
+    private void checkSource(Source source, boolean campus, boolean delivery) {
+        if ((campus && delivery) || (campus && source == Source.DELIVERY) || (delivery && source == Source.CANTEEN))
+            throw BusinessException.invalid("外卖商家和食堂档口不能混用，请核对来源");
+    }
+    private void validateDishSource(DishInput input) {
+        if (input.stallId() == null && input.merchantId() == null)
+            throw BusinessException.invalid("请选择食堂档口或外卖商家");
+        checkSource(input.source(), input.stallId() != null, input.merchantId() != null);
+    }
+    private void requireActiveOrigin(Long stallId, Long merchantId) {
+        if (merchantId == null) requireActiveStall(stallId);
+        else if (!merchant(merchantId).active()) throw BusinessException.invalid("外卖商家已归档，请先恢复");
+    }
     public Dish dish(long id) { return db.dish(user.id(), id); }
     public Dish createDish(DishInput input) {
-        requireActiveStall(input.stallId());
-        long id = db.insert("INSERT INTO dishes(user_id,creator_id,stall_id,name,price,category,flavors) VALUES(1,?,?,?,?,?,?)",
-                user.id(), input.stallId(), input.name().strip(), input.price(), input.category().strip(), flavors(input));
+        validateDishSource(input);
+        requireActiveOrigin(input.stallId(), input.merchantId());
+        long id = db.insert("INSERT INTO dishes(user_id,creator_id,stall_id,merchant_id,name,price,category,flavors) VALUES(1,?,?,?,?,?,?,?)",
+                user.id(), input.stallId(), input.merchantId(), input.name().strip(), input.price(), input.category().strip(), flavors(input));
         return dish(id);
     }
     private String flavors(DishInput input) {
         return String.join(",", input.flavors().stream().map(String::strip).distinct().toList());
     }
     public Dish updateDish(long id, DishInput input) {
-        if (dish(id).stallId() != input.stallId()) throw BusinessException.invalid("不能更改菜品所属档口，请新建菜品");
+        validateDishSource(input);
+        var old = dish(id);
+        if (!Objects.equals(old.stallId(), input.stallId()) || !Objects.equals(old.merchantId(), input.merchantId()))
+            throw BusinessException.invalid("不能更改菜品所属档口或外卖商家，请新建菜品");
         updateOwned("UPDATE dishes SET name=?,price=?,category=?,flavors=? WHERE id=? AND creator_id=?",
                 input.name().strip(), input.price(), input.category().strip(), flavors(input), id, user.id());
         return dish(id);
     }
     public void archiveDish(long id) { dish(id); updateOwned("UPDATE dishes SET active=FALSE WHERE id=? AND creator_id=?", id, user.id()); }
     public void restoreDish(long id) {
-        requireActiveStall(dish(id).stallId());
+        var old = dish(id);
+        requireActiveOrigin(old.stallId(), old.merchantId());
         updateOwned("UPDATE dishes SET active=TRUE WHERE id=? AND creator_id=?", id, user.id());
     }
     public Dish mark(long id, MarkInput input) {
@@ -101,6 +136,7 @@ public class CatalogService {
         return dish(id);
     }
     public List<Dish> candidates(DishQuery query) {
+        checkSource(query.source(), query.stallId() != null || query.canteenId() != null, query.merchantId() != null);
         if (query.minPrice() != null && query.maxPrice() != null && query.minPrice().compareTo(query.maxPrice()) > 0)
             throw BusinessException.invalid("最低价格不能大于最高价格");
         return db.dishes(user.id(), query);

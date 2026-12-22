@@ -1,6 +1,7 @@
 package cn.edu.campus.food.api;
 
 import cn.edu.campus.food.domain.Models.Page;
+import cn.edu.campus.food.domain.Models.Source;
 import cn.edu.campus.food.service.ExperienceService;
 import cn.edu.campus.food.service.ExperienceService.*;
 import jakarta.validation.Valid;
@@ -24,6 +25,14 @@ public class ExperienceController {
                       @RequestPart(value="photos", required=false) List<MultipartFile> photos,
                       @RequestHeader(value="Idempotency-Key", required=false) String key) throws IOException {
         return service.save(stallId, input, photos == null ? List.of() : photos, key);
+    }
+
+    @PostMapping(value="/merchants/{merchantId}/experiences", consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
+    @ResponseStatus(HttpStatus.CREATED)
+    public Entry saveDelivery(@PathVariable long merchantId, @RequestPart("record") @Valid Input input,
+                              @RequestPart(value="photos", required=false) List<MultipartFile> photos,
+                              @RequestHeader(value="Idempotency-Key", required=false) String key) throws IOException {
+        return service.save(Source.DELIVERY, merchantId, input, photos == null ? List.of() : photos, key);
     }
 
     @PostMapping(value="/meals/{mealId}/dishes/{dishId}/photos", consumes=MediaType.MULTIPART_FORM_DATA_VALUE)

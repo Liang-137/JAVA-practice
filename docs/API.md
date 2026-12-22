@@ -1,4 +1,4 @@
-# 接口文档 v0.1
+# 校园食记接口文档
 
 基础地址 `http://127.0.0.1:8080`，JSON 使用 UTF-8。成功响应直接返回资源、数组或分页对象；创建返回 201，删除/归档/恢复成功返回 204。
 
@@ -6,7 +6,56 @@
 
 POST /api/auth/register 与 POST /api/auth/login 接收 JSON 字段 username 和 password，成功后分别返回 201 和 200，并建立 HttpOnly 会话。POST /api/auth/logout 返回 204，立即使会话失效。除上述入口和 GET /api/health 外，请求均需携带会话 Cookie。未登录返回 401，重复用户名返回 409。浏览器可通过 X-Account-Id 校验会话是否已切换。
 
-食堂、档口、菜品共享，修改与归档限创建者，菜品 editable 字段标明是否可编辑。照片、评分和标记只返回本人数据。
+食堂、档口、外卖商家和菜品共享，只有创建者能修改、归档或恢复。外卖商家和菜品的 `editable` 表示当前账号能否编辑。照片、评分、标记、用餐、榜单和账单只返回本人数据。
+
+## 前端对接食堂和外卖
+
+| 用户选择 | 食堂档口 | 外卖商家 |
+| --- | --- | --- |
+| 来源值 | `CANTEEN` | `DELIVERY` |
+| 选择地点 | 先选食堂，再从 `GET /api/stalls?canteenId=1` 选档口 | 从 `GET /api/merchants` 选商家，找不到时可先创建 |
+| 查菜品 | `GET /api/dishes?stallId=1` | `GET /api/dishes?merchantId=1` |
+| 上传菜品并记餐 | `POST /api/stalls/{stallId}/experiences` | `POST /api/merchants/{merchantId}/experiences` |
+| 只新增菜品 | `POST /api/dishes` 传 `stallId` | `POST /api/dishes` 传 `merchantId` |
+
+切换来源时清空上一个来源的地点和菜品选择。档口与商家编号可能相同，不能仅按数字判断归属。菜品和用餐明细都返回 `source`、`stallId`、`merchantId`、`merchantName`。食堂菜品的商家字段为 null，外卖菜品的档口和食堂编号为 null。外卖商家不出现在食堂和档口列表中，初始没有预置商家或菜品。
+
+菜品、随机推荐、个性化推荐、食记、榜单和月度统计都可附加查询参数 `source=CANTEEN` 或 `source=DELIVERY`。选择“全部”时省略 `source` 并清空地点筛选，不传字符串 `ALL`。例如
+
+```http
+GET /api/dishes?source=DELIVERY&maxPrice=25
+GET /api/recommendations/personalized?source=CANTEEN
+GET /api/recommendations/random?merchantId=1
+GET /api/meals?month=2026-12&source=DELIVERY
+GET /api/rankings?metric=VALUE&source=DELIVERY
+GET /api/statistics/monthly?month=2026-12&source=CANTEEN
+```
+
+### 添加商家后上传第一道外卖
+
+1. 向 `POST /api/merchants` 发送 `{"name":"北门面馆"}`。成功返回 201，例如 `{"id":7,"name":"北门面馆","active":true,"editable":true}`。名称去除首尾空白后全目录唯一，最长 80 字。重名返回 409，可重新加载商家列表。不同分店可在名称里注明门店。
+2. 取返回的 `id` 作为 `merchantId`，使用下例上传。`photos` 是用户选择的 File 数组，可为空。调用时为这次提交生成一个 UUID，重试时传回相同的 `key`。浏览器自动生成 multipart 请求头。
+
+```js
+async function saveDelivery(merchantId, photos, key) {
+    const form = new FormData();
+    const record = {
+        dishName: "牛肉面", category: "面食", flavors: ["微辣"],
+        eatenAt: "2026-12-01T12:00:00", mealType: "LUNCH",
+        quantity: 1, paidAmount: 18.5
+    };
+    form.append("record", new Blob([JSON.stringify(record)], { type: "application/json" }));
+    for (const photo of photos) form.append("photos", photo);
+    const response = await fetch(`/api/merchants/${merchantId}/experiences`, {
+        method: "POST", headers: { "Idempotency-Key": key }, body: form
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.message);
+    return data;
+}
+```
+
+3. 返回 201 后使用 `data.item.dishId` 和 `data.mealId` 刷新菜品和食记。此请求已保存用餐，不能再为同一笔调用 `POST /api/meals`。再次点同一道菜时可以用 `dishId` 代替 `dishName`。
 
 ## 系统与菜单
 
@@ -20,13 +69,16 @@ POST /api/auth/register 与 POST /api/auth/login 接收 JSON 字段 username 和
 | GET / POST | /api/stalls | 档口列表 / 新增 |
 | GET / PUT / DELETE | /api/stalls/{id} | 查询 / 修改 / 归档 |
 | POST | /api/stalls/{id}/restore | 恢复档口 |
+| GET / POST | /api/merchants | 外卖商家列表 / 新增商家 |
+| GET / PUT / DELETE | /api/merchants/{id} | 查询 / 修改名称 / 归档 |
+| POST | /api/merchants/{id}/restore | 恢复外卖商家 |
 | GET / POST | /api/dishes | 菜品分页 / 新增 |
 | GET / PUT / DELETE | /api/dishes/{id} | 查询 / 修改 / 归档 |
 | POST | /api/dishes/{id}/restore | 恢复菜品 |
 | PUT | /api/dishes/{id}/marks | 设置收藏和踩雷 |
 
 食堂列表支持 `includeArchived=true`；档口列表支持 `canteenId`、`includeArchived`。
-菜品中的 `active` 表示菜品自身状态，`available` 同时考虑食堂和档口状态。`score=null` 表示尚无评分，`photoUrl=null` 表示暂无照片。
+商家列表默认只列可用商家，传 `includeArchived=true` 可查看已归档商家。修改名称与新增使用相同的 JSON。菜品的 `active` 表示自身状态，`available` 同时考虑食堂与档口或外卖商家的状态。商家归档后，旗下菜品不再参与推荐或新增记餐，历史仍可查。恢复商家不会恢复单独归档的菜品。`score=null` 表示尚无评分，`photoUrl=null` 表示暂无照片。
 
 新增和修改食堂：
 ```json
@@ -38,9 +90,14 @@ POST /api/auth/register 与 POST /api/auth/login 接收 JSON 字段 username 和
 {"canteenId":1,"name":"面食档口"}
 ```
 
-新增和修改菜品（PUT 需提交完整字段）：
+新增和修改菜品时，`stallId`、`merchantId` 必须且只能填一个。`source` 可省略，由后端根据地点推断。显式传入时必须与地点一致。`PUT` 需提交完整字段，不能转移到其他档口、商家或来源。食堂示例
 ```json
 {"stallId":1,"name":"番茄牛腩饭","price":15.00,"category":"米饭","flavors":["不辣","酸甜"]}
+```
+
+外卖示例
+```json
+{"source":"DELIVERY","merchantId":7,"name":"牛肉面","price":18.50,"category":"面食","flavors":["微辣"]}
 ```
 
 修改标记（两个字段均必填，不能同时为 true）：
@@ -50,12 +107,14 @@ POST /api/auth/register 与 POST /api/auth/login 接收 JSON 字段 username 和
 
 ## 筛选与推荐
 
-`GET /api/dishes` 和 `GET /api/recommendations/random` 支持相同筛选字段：
+`GET /api/dishes`、`GET /api/recommendations/random` 和 `GET /api/recommendations/personalized` 支持以下筛选。外卖商家不能与食堂或档口同时筛选，来源与地点冲突返回 400。
 
 | 参数 | 类型 | 含义 |
 | --- | --- | --- |
 | canteenId / stallId | 正整数 | 指定食堂 / 档口 |
-| keyword | 字符串 | 菜名、档口名、食堂名包含关键词；按字面量查询 |
+| source | 枚举 | CANTEEN 或 DELIVERY，省略表示不限来源 |
+| merchantId | 正整数 | 指定外卖商家 |
+| keyword | 字符串 | 菜名、档口名、食堂名或外卖商家名包含关键词，按字面量查询 |
 | category | 字符串 | 类别精确匹配 |
 | flavor | 字符串 | 一个口味标签精确匹配 |
 | minPrice / maxPrice | 金额 | 参考价格区间，包含上下界 |
@@ -85,7 +144,7 @@ GET /api/recommendations/random?maxPrice=15
 
 ### 重试与防重复记账
 
-`POST /api/meals` 和 `POST /api/stalls/{stallId}/experiences` 共用同一账号的提交编号。请求头 `Idempotency-Key` 可传 1～128 个英文字母、数字或 `._:-`，建议每次新建一餐生成一个 UUID。未传时每个请求单独创建，旧客户端保持原有行为。
+`POST /api/meals`、食堂档口和外卖商家的两个体验入口共用同一账号的提交编号。请求头 `Idempotency-Key` 可传 1～128 个英文字母、数字或 `._:-`，建议每次新建一餐生成一个 UUID。未传时每个请求单独创建，旧客户端保持原有行为。
 
 - 网络超时后重发同一次提交，保留编号、字段内容、照片内容和顺序。服务器返回 201 和原餐的当前数据，已编辑的记录不会被重试覆盖。
 - 同一编号用于不同内容、其他入口、已删除的餐或被移除的原菜品时返回 409。先核对食记，确实要新记一餐时再换编号。
@@ -96,7 +155,7 @@ GET /api/recommendations/random?maxPrice=15
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | POST | /api/meals | 创建一餐 |
-| GET | /api/meals | 按 month、dishId、page、size 查询记录 |
+| GET | /api/meals | 按 month、dishId、source、page、size 查询记录 |
 | GET | /api/meals/{id} | 一餐详情 |
 | PUT | /api/meals/{id} | 完整替换一餐及其明细、评分 |
 | DELETE | /api/meals/{id} | 删除一餐，重新反映在榜单与统计中 |
@@ -156,6 +215,10 @@ curl.exe -F "file=@F:\photos\lunch.jpg" http://127.0.0.1:8080/api/dishes/1/photo
 
 ## 榜单与消费
 
+来源按每道菜的归属确定。一餐可以同时有食堂和外卖菜品。`GET /api/meals` 按来源筛选时返回包含该来源的整餐，便于完整编辑。同时选了 dishId 和 source 时，两者必须匹配同一道菜。榜单只计算符合来源的菜品。
+
+统计按来源只加总该来源的实付金额，每餐在同一来源内只计一次。例如一餐有食堂小菜 3 元、外卖米线 13.50 元，全来源共 1 餐 16.50 元。按来源分别是食堂 1 餐 3 元、外卖 1 餐 13.50 元。总餐数取未筛选的统计结果，不能相加两类餐数。
+
 ```text
 GET /api/rankings?metric=OVERALL&limit=10
 GET /api/statistics/monthly?month=2026-11
@@ -179,15 +242,15 @@ days 包含该月的每一天，每天有 date、amount、mealCount，无消费�
 | 405 | METHOD_NOT_ALLOWED | 请求方法错误 |
 | 409 | DATA_CONFLICT | 同一位置重复名称或数据关联冲突 |
 | 409 | SUBMISSION_CONFLICT | 提交编号与已有记录冲突 |
-| 409 | DISH_ARCHIVED | 档口同名菜品已归档，需创建者先恢复 |
+| 409 | DISH_ARCHIVED | 档口或商家的同名菜品已归档，需创建者先恢复 |
 | 413 | FILE_TOO_LARGE | 上传请求超过大小限制 |
 | 415 | UNSUPPORTED_MEDIA_TYPE | Content-Type 不支持 |
 | 500 | INTERNAL_ERROR | 服务内部错误，通过 errorId 关联日志 |
 
 
-## 从档口记录一次用餐体验
+## 从食堂档口或外卖商家记录一次用餐体验
 
-`POST /api/stalls/{stallId}/experiences` 使用 multipart/form-data。必填的 `record` 部分使用 application/json，例如：
+`POST /api/stalls/{stallId}/experiences` 和 `POST /api/merchants/{merchantId}/experiences` 使用 multipart/form-data。必填的 `record` 部分使用 application/json，例如
 
 ```json
 {"dishName":"牛肉面","eatenAt":"2026-11-20T12:00:00","mealType":"LUNCH","paidAmount":15,"comment":"汤比较清淡","rating":{"taste":4,"valueScore":5,"portion":4,"recommendation":4}}
@@ -195,10 +258,10 @@ days 包含该月的每一天，每天有 date、amount、mealCount，无消费�
 
 可选的 `photos` 部分可以重复提交多张 JPEG 或 PNG，单张最大 5MB，整个请求最大 6MB。comment 和 rating 都可省略。首次建菜可传 category（最多 30 字，默认“未分类”）和 flavors（最多 8 个口味字符串，每个最多 30 字）。quantity 默认 1，范围 1～100。paidAmount 为全部份数的实付总额。新菜以首次实付总额除以份数作为参考单价。
 
-按共享档口和去除首尾空白后的菜名匹配。新建返回 `dishReused=false`，复用同名菜品或指定已有 dishId 返回 `dishReused=true`，不会覆盖原价格、分类和口味。归档菜品不会自动恢复。保存成功返回 201，包含 mealId、eatenAt、item、photos 和 dishReused。查询历史或补传照片时 dishReused 为 null。
+只在选中的档口或商家内按去除首尾空白后的菜名匹配。新建返回 `dishReused=false`，复用同名菜品或指定已有 dishId 返回 `dishReused=true`，不会覆盖原价格、分类和口味。归档菜品不会自动恢复。保存成功返回 201，包含 mealId、eatenAt、item、photos 和 dishReused。查询历史或补传照片时 dishReused 为 null。
 
 `GET /api/dishes/{dishId}/experiences?page=1&size=20` 返回按用餐时间倒序分页的体验，时间相同按用餐 ID 倒序。多菜用餐只展示所选菜品的评分、文字和照片。旧用餐记录同样可见，原菜品相册继续通过原接口读取。
-从已有菜品详情再次记录时，record 可以传 dishId 并省略 dishName。服务端校验该菜品属于当前档口。
+从已有菜品详情再次记录时，record 可以传 dishId 并省略 dishName。服务端校验该菜品属于当前档口或商家，跨店或跨来源提交返回 400。
 
 ## 个性化推荐
 
