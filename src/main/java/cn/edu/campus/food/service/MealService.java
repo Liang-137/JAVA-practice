@@ -24,9 +24,22 @@ public class MealService {
 
     private final FoodRepository db;
     private final CurrentUser user;
-    public MealService(FoodRepository db, CurrentUser user) { this.db = db; this.user = user; }
+    private final MealSubmissions submissions;
+    public MealService(FoodRepository db, CurrentUser user, MealSubmissions submissions) {
+        this.db = db;
+        this.user = user;
+        this.submissions = submissions;
+    }
 
     public Meal get(long id) { return db.meal(user.id(), id); }
+    public Meal create(MealInput input, String key) {
+        if (key == null) return create(input);
+        var request = submissions.begin(key, input);
+        if (request.previous() != null) return get(request.previous().mealId());
+        var meal = create(input);
+        submissions.complete(request, meal.id(), null, null);
+        return meal;
+    }
     public Meal create(MealInput input) {
         long id = db.insert("INSERT INTO meals(user_id,eaten_at,meal_type,note) VALUES(?,?,?,?)",
                 user.id(), input.eatenAt(), input.mealType().name(), input.note().strip());
@@ -34,10 +47,10 @@ public class MealService {
         return get(id);
     }
     public Meal update(long id, MealInput input) {
-        var old = get(id);
-        Map<Long,String> originalNames = old.items().stream().collect(Collectors.toMap(MealItem::dishId, MealItem::dishName));
-        db.update("UPDATE meals SET eaten_at=?,meal_type=?,note=? WHERE id=? AND user_id=?",
+        int changed = db.update("UPDATE meals SET eaten_at=?,meal_type=?,note=? WHERE id=? AND user_id=?",
                 input.eatenAt(), input.mealType().name(), input.note().strip(), id, user.id());
+        if (changed == 0) throw BusinessException.missing("用餐记录");
+        Map<Long,String> originalNames = db.mealItems(id).stream().collect(Collectors.toMap(MealItem::dishId, MealItem::dishName));
         Set<Long> retained = input.items().stream().map(MealItemInput::dishId).collect(Collectors.toSet());
         for (long dishId : originalNames.keySet()) {
             if (!retained.contains(dishId)) db.update("DELETE FROM meal_items WHERE meal_id=? AND dish_id=?", id, dishId);
@@ -61,11 +74,14 @@ public class MealService {
         }
     }
     public void delete(long id) {
-        get(id); db.update("DELETE FROM meals WHERE id=? AND user_id=?", id, user.id());
+        if (db.update("DELETE FROM meals WHERE id=? AND user_id=?", id, user.id()) == 0)
+            throw BusinessException.missing("用餐记录");
     }
     public Page<Meal> list(YearMonth month, Long dishId, Integer page, Integer size) {
+        int p = page == null ? 1 : page, s = size == null ? 20 : size;
+        if (p < 1 || s < 1 || s > 100) throw BusinessException.invalid("page 必须 >=1，size 必须在 1～100 之间");
         var args = new ArrayList<Object>(); args.add(user.id());
-        String sql = "SELECT e.id,e.eaten_at,e.meal_type,e.note FROM meals e WHERE e.user_id=?";
+        String sql = " FROM meals e WHERE e.user_id=?";
         if (month != null) {
             sql += " AND e.eaten_at>=? AND e.eaten_at<?";
             args.add(month.atDay(1).atStartOfDay()); args.add(month.plusMonths(1).atDay(1).atStartOfDay());
@@ -75,9 +91,14 @@ public class MealService {
             sql += " AND EXISTS(SELECT 1 FROM meal_items i WHERE i.meal_id=e.id AND i.dish_id=?)";
             args.add(dishId);
         }
-        var headers = db.query(sql + " ORDER BY e.eaten_at DESC,e.id DESC", MealHeader.class, args.toArray());
-        var selected = CatalogService.page(headers, page, size);
-        return new Page<>(selected.items().stream().map(h -> get(h.id())).toList(), selected.page(), selected.size(), selected.total());
+        long total = db.count("SELECT COUNT(*)" + sql, args.toArray());
+        long offset = ((long)p - 1) * s;
+        if (offset >= total) return new Page<>(List.of(), p, s, total);
+        args.add(s);
+        args.add(offset);
+        var headers = db.query("SELECT e.id,e.eaten_at,e.meal_type,e.note" + sql
+                + " ORDER BY e.eaten_at DESC,e.id DESC LIMIT ? OFFSET ?", MealHeader.class, args.toArray());
+        return new Page<>(headers.stream().map(db::meal).toList(), p, s, total);
     }
     public static YearMonth parseMonth(String value) {
         try { return YearMonth.parse(value, MONTH_FORMAT); }

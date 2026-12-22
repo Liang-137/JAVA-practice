@@ -83,6 +83,16 @@ GET /api/recommendations/random?maxPrice=15
 
 ## 记录一餐与评分
 
+### 重试与防重复记账
+
+`POST /api/meals` 和 `POST /api/stalls/{stallId}/experiences` 共用同一账号的提交编号。请求头 `Idempotency-Key` 可传 1～128 个英文字母、数字或 `._:-`，建议每次新建一餐生成一个 UUID。未传时每个请求单独创建，旧客户端保持原有行为。
+
+- 网络超时后重发同一次提交，保留编号、字段内容、照片内容和顺序。服务器返回 201 和原餐的当前数据，已编辑的记录不会被重试覆盖。
+- 同一编号用于不同内容、其他入口、已删除的餐或被移除的原菜品时返回 409。先核对食记，确实要新记一餐时再换编号。
+- 提交失败并回滚时编号仍可使用。不同账号可以独立使用相同编号。
+
+### 用餐接口
+
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | POST | /api/meals | 创建一餐 |
@@ -127,7 +137,18 @@ GET /api/recommendations/random?maxPrice=15
 | GET | /api/photos/{id}/content | 获取二进制图片 |
 | DELETE | /api/photos/{id} | 删除照片记录与文件 |
 
-支持 JPEG/PNG，最多 5MB 和 1200 万像素，服务端检查真实格式及能否解码。文件名由服务端生成。菜品封面使用最新上传的照片，删掉封面后自动使用上一张。
+支持 JPEG/PNG，单张最多 5MB 和 1200 万像素，每次请求含表单字段和分隔符共计最多 6MB。封面优先使用本人最近有照片的一餐中该菜的第一张照片。没有用餐照片时使用个人菜品相册的最新照片，全部为空时返回 null。
+
+### 管理已保存的用餐照片
+
+| 方法 | 路径 | 请求和返回 |
+| --- | --- | --- |
+| POST | /api/meals/{mealId}/dishes/{dishId}/photos | multipart/form-data，重复传 `photos` 可追加多张，201 返回该菜的本次体验及全部照片地址 |
+| GET | /api/experience-photos/{id} | 返回真实图片内容，地址取自体验的 `photos` |
+| PUT | /api/experience-photos/{id} | multipart/form-data，传一张 `file`，204 原位替换，地址和顺序不变 |
+| DELETE | /api/experience-photos/{id} | 204 删除单张，保留餐费、评分和其他照片 |
+
+只能操作本人记录。非本人的照片、本餐不存在的菜品返回 404。批量追加时有一张不合法就整批回滚。删除整餐或移除餐中某道菜时，对应的用餐照片一起删除。更改后重新查询菜品可取得当前封面。
 
 ```powershell
 curl.exe -F "file=@F:\photos\lunch.jpg" http://127.0.0.1:8080/api/dishes/1/photos
@@ -157,6 +178,8 @@ days 包含该月的每一天，每天有 date、amount、mealCount，无消费�
 | 404 | NOT_FOUND / NO_CANDIDATE | 无资源、资源不属于当前用户、无推荐候选 |
 | 405 | METHOD_NOT_ALLOWED | 请求方法错误 |
 | 409 | DATA_CONFLICT | 同一位置重复名称或数据关联冲突 |
+| 409 | SUBMISSION_CONFLICT | 提交编号与已有记录冲突 |
+| 409 | DISH_ARCHIVED | 档口同名菜品已归档，需创建者先恢复 |
 | 413 | FILE_TOO_LARGE | 上传请求超过大小限制 |
 | 415 | UNSUPPORTED_MEDIA_TYPE | Content-Type 不支持 |
 | 500 | INTERNAL_ERROR | 服务内部错误，通过 errorId 关联日志 |
@@ -170,7 +193,9 @@ days 包含该月的每一天，每天有 date、amount、mealCount，无消费�
 {"dishName":"牛肉面","eatenAt":"2026-11-20T12:00:00","mealType":"LUNCH","paidAmount":15,"comment":"汤比较清淡","rating":{"taste":4,"valueScore":5,"portion":4,"recommendation":4}}
 ```
 
-可选的 `photos` 部分可以重复提交多张 JPEG 或 PNG，单张最大 5MB，整个请求最大 6MB。comment 和 rating 都可省略。首次建菜可传 category（最多 30 字）和 flavors（最多 8 个口味字符串，每个最多 30 字）。已有菜品通过 PUT /api/dishes/{id} 修改分类及口味。quantity 可选，默认 1，范围 1～100。paidAmount 为全部份数的实付总额。按当前用户、档口和去除首尾空白后的菜名复用菜品。新菜品以首次实付总额除以份数作为参考单价，类别为“未分类”。保存成功返回 201 及该次记录，包含 mealId、eatenAt、item 和照片地址列表 photos。
+可选的 `photos` 部分可以重复提交多张 JPEG 或 PNG，单张最大 5MB，整个请求最大 6MB。comment 和 rating 都可省略。首次建菜可传 category（最多 30 字，默认“未分类”）和 flavors（最多 8 个口味字符串，每个最多 30 字）。quantity 默认 1，范围 1～100。paidAmount 为全部份数的实付总额。新菜以首次实付总额除以份数作为参考单价。
+
+按共享档口和去除首尾空白后的菜名匹配。新建返回 `dishReused=false`，复用同名菜品或指定已有 dishId 返回 `dishReused=true`，不会覆盖原价格、分类和口味。归档菜品不会自动恢复。保存成功返回 201，包含 mealId、eatenAt、item、photos 和 dishReused。查询历史或补传照片时 dishReused 为 null。
 
 `GET /api/dishes/{dishId}/experiences?page=1&size=20` 返回按用餐时间倒序分页的体验，时间相同按用餐 ID 倒序。多菜用餐只展示所选菜品的评分、文字和照片。旧用餐记录同样可见，原菜品相册继续通过原接口读取。
 从已有菜品详情再次记录时，record 可以传 dishId 并省略 dishName。服务端校验该菜品属于当前档口。

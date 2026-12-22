@@ -6,6 +6,7 @@ import cn.edu.campus.food.repository.FoodRepository;
 import cn.edu.campus.food.support.BusinessException;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -25,68 +26,130 @@ public class ExperienceService {
                         @Size(max=30) String category,
                         @Size(max=8) List<@NotBlank @Size(max=30) @Pattern(regexp="[^,]+") String> flavors) {}
     public record Id(long id) {}
-    public record Entry(long mealId, LocalDateTime eatenAt, MealItem item, List<String> photos) {}
+    public record Entry(long mealId, LocalDateTime eatenAt, MealItem item, List<String> photos, Boolean dishReused) {}
+    private record Selection(long id, boolean reused) {}
     public record ImageData(String contentType, byte[] imageData) {}
 
     private final FoodRepository db;
     private final CurrentUser user;
     private final CatalogService catalog;
     private final MealService meals;
+    private final MealSubmissions submissions;
 
-    public ExperienceService(FoodRepository db, CurrentUser user, CatalogService catalog, MealService meals) {
+    public ExperienceService(FoodRepository db, CurrentUser user, CatalogService catalog, MealService meals,
+                             MealSubmissions submissions) {
         this.db = db;
         this.user = user;
         this.catalog = catalog;
         this.meals = meals;
+        this.submissions = submissions;
     }
 
     @Transactional(rollbackFor=IOException.class)
     public Entry save(long stallId, Input input, List<MultipartFile> photos) throws IOException {
+        return save(stallId, input, photos, null);
+    }
+
+    @Transactional(rollbackFor=IOException.class)
+    public Entry save(long stallId, Input input, List<MultipartFile> photos, String key) throws IOException {
+        var request = key == null ? null : submissions.begin(key, stallId, input, photos);
+        if (request != null && request.previous() != null) {
+            var old = request.previous();
+            return entry(meals.get(old.mealId()), old.dishId(), old.dishReused());
+        }
         db.require("SELECT id FROM stalls WHERE user_id=? AND id=? FOR UPDATE", Id.class, "档口", CatalogService.CATALOG, stallId);
-        long dishId = resolveDish(stallId, input);
+        var selection = resolveDish(stallId, input);
+        long dishId = selection.id();
         int quantity = input.quantity() == null ? 1 : input.quantity();
         var item = new MealItemInput(dishId, quantity, input.paidAmount(), input.rating(),
                 input.comment() == null ? "" : input.comment());
         Meal meal = meals.create(new MealInput(input.eatenAt(), input.mealType(), "", List.of(item)));
-        for (var photo : photos) {
-            if (photo.isEmpty() || photo.getSize() > 5 * 1024 * 1024) throw BusinessException.invalid("图片必须非空且不超过 5MB");
-            byte[] bytes = photo.getBytes();
-            String type = PhotoService.validateImage(bytes).equals("png") ? "image/png" : "image/jpeg";
-            db.update("INSERT INTO experience_photos(meal_id,dish_id,content_type,image_data) VALUES(?,?,?,?)",
-                    meal.id(), dishId, type, bytes);
-        }
-        return entry(meal, dishId);
+        insertPhotos(meal.id(), dishId, photos);
+        if (request != null) submissions.complete(request, meal.id(), dishId, selection.reused());
+        return entry(meal, dishId, selection.reused());
     }
 
-    private long resolveDish(long stallId, Input input) {
+    private ImageData readImage(MultipartFile photo) throws IOException {
+        if (photo.isEmpty() || photo.getSize() > 5 * 1024 * 1024) throw BusinessException.invalid("图片必须非空且不超过 5MB");
+        byte[] bytes = photo.getBytes();
+        String type = PhotoService.validateImage(bytes).equals("png") ? "image/png" : "image/jpeg";
+        return new ImageData(type, bytes);
+    }
+
+    private void insertPhotos(long mealId, long dishId, List<MultipartFile> photos) throws IOException {
+        for (var photo : photos) {
+            var image = readImage(photo);
+            db.update("INSERT INTO experience_photos(meal_id,dish_id,content_type,image_data) VALUES(?,?,?,?)",
+                    mealId, dishId, image.contentType(), image.imageData());
+        }
+    }
+
+    @Transactional(rollbackFor=IOException.class)
+    public Entry addPhotos(long mealId, long dishId, List<MultipartFile> photos) throws IOException {
+        if (photos.isEmpty()) throw BusinessException.invalid("请至少上传一张照片");
+        db.require("SELECT id FROM meals WHERE id=? AND user_id=? FOR UPDATE", Id.class, "用餐记录", mealId, user.id());
+        var meal = meals.get(mealId);
+        if (meal.items().stream().noneMatch(i -> i.dishId() == dishId)) throw BusinessException.missing("本餐菜品");
+        insertPhotos(mealId, dishId, photos);
+        return entry(meal, dishId, null);
+    }
+
+    @Transactional(rollbackFor=IOException.class)
+    public void replacePhoto(long id, MultipartFile file) throws IOException {
+        db.require("""
+                SELECT id FROM experience_photos WHERE id=? AND meal_id IN
+                (SELECT id FROM meals WHERE user_id=?) FOR UPDATE
+                """, Id.class, "照片", id, user.id());
+        var image = readImage(file);
+        db.update("UPDATE experience_photos SET content_type=?,image_data=? WHERE id=?",
+                image.contentType(), image.imageData(), id);
+    }
+
+    public void deletePhoto(long id) {
+        int count = db.update("""
+                DELETE FROM experience_photos WHERE id=? AND meal_id IN
+                (SELECT id FROM meals WHERE user_id=?)
+                """, id, user.id());
+        if (count == 0) throw BusinessException.missing("照片");
+    }
+
+    private Selection existing(Dish dish) {
+        if (!dish.active()) throw new BusinessException(HttpStatus.CONFLICT, "DISH_ARCHIVED",
+                "该档口的同名菜品已归档，请联系创建者恢复后再记餐");
+        return new Selection(dish.id(), true);
+    }
+
+    private Selection resolveDish(long stallId, Input input) {
         if (input.dishId() != null) {
             var selected = catalog.dish(input.dishId());
             if (selected.stallId() != stallId) throw BusinessException.invalid("该菜品不属于此档口");
-            return selected.id();
+            return existing(selected);
         }
         if (input.dishName() == null || input.dishName().isBlank()) throw BusinessException.invalid("请填写菜名或选择已有菜品");
         String name = input.dishName().strip();
         var matches = db.query("SELECT id FROM dishes WHERE user_id=? AND stall_id=? AND name=?",
                 Id.class, CatalogService.CATALOG, stallId, name);
-        if (!matches.isEmpty()) return matches.get(0).id();
+        if (!matches.isEmpty()) return existing(catalog.dish(matches.get(0).id()));
         int quantity = input.quantity() == null ? 1 : input.quantity();
         var price = input.paidAmount().divide(BigDecimal.valueOf(quantity), 2, java.math.RoundingMode.HALF_UP);
         String category = input.category() == null || input.category().isBlank() ? "未分类" : input.category();
         var flavors = input.flavors() == null ? List.<String>of() : input.flavors();
-        return catalog.createDish(new DishInput(stallId, name, price, category, flavors)).id();
+        var dish = catalog.createDish(new DishInput(stallId, name, price, category, flavors));
+        return new Selection(dish.id(), false);
     }
 
-    private Entry entry(Meal meal, long dishId) {
-        var item = meal.items().stream().filter(i -> i.dishId() == dishId).findFirst().orElseThrow();
+    private Entry entry(Meal meal, long dishId, Boolean reused) {
+        var item = meal.items().stream().filter(i -> i.dishId() == dishId).findFirst()
+                .orElseThrow(MealSubmissions::conflict);
         var photos = db.query("SELECT id FROM experience_photos WHERE meal_id=? AND dish_id=? ORDER BY id",
                 Id.class, meal.id(), dishId);
         return new Entry(meal.id(), meal.eatenAt(), item,
-                photos.stream().map(p -> "/api/experience-photos/" + p.id()).toList());
+                photos.stream().map(p -> "/api/experience-photos/" + p.id()).toList(), reused);
     }
 
     public Page<Entry> history(long dishId, int page, int size) {
         var result = meals.list(null, dishId, page, size);
-        return new Page<>(result.items().stream().map(m -> entry(m, dishId)).toList(), page, size, result.total());
+        return new Page<>(result.items().stream().map(m -> entry(m, dishId, null)).toList(), page, size, result.total());
     }
 
     public ImageData image(long id) {

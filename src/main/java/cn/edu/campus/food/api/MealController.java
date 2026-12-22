@@ -21,7 +21,10 @@ public class MealController {
     }
     @GetMapping("/{id}") public Meal get(@PathVariable long id) { return service.get(id); }
     @PostMapping @ResponseStatus(HttpStatus.CREATED)
-    public Meal create(@Valid @RequestBody MealInput input) { return service.create(input); }
+    public Meal create(@Valid @RequestBody MealInput input,
+                       @RequestHeader(value="Idempotency-Key", required=false) String key) {
+        return service.create(input, key);
+    }
     @PutMapping("/{id}") public Meal update(@PathVariable long id, @Valid @RequestBody MealInput input) { return service.update(id, input); }
     @DeleteMapping("/{id}") @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@PathVariable long id) { service.delete(id); }
