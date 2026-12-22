@@ -14,10 +14,12 @@ public class InsightsController {
     public InsightsController(InsightsService service) { this.service = service; }
     @GetMapping("/rankings") public List<RankEntry> ranking(
             @RequestParam(defaultValue = "OVERALL") RankingMetric metric,
-            @RequestParam(defaultValue = "10") @Min(1) @Max(100) int limit) {
-        return service.ranking(metric, limit);
+            @RequestParam(defaultValue = "10") @Min(1) @Max(100) int limit,
+            @RequestParam(required = false) Source source) {
+        return service.ranking(metric, limit, source);
     }
-    @GetMapping("/statistics/monthly") public MonthlyExpense monthly(@RequestParam String month) {
-        return service.monthly(MealService.parseMonth(month));
+    @GetMapping("/statistics/monthly") public MonthlyExpense monthly(@RequestParam String month,
+            @RequestParam(required = false) Source source) {
+        return service.monthly(MealService.parseMonth(month), source);
     }
 }

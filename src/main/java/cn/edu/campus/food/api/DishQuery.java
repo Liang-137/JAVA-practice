@@ -1,5 +1,6 @@
 package cn.edu.campus.food.api;
 
+import cn.edu.campus.food.domain.Models.Source;
 import jakarta.validation.constraints.*;
 import java.math.BigDecimal;
 
@@ -9,4 +10,5 @@ public record DishQuery(@Positive Long canteenId, @Positive Long stallId,
                         @Size(max = 30) String flavor,
                         @DecimalMin("0") @Digits(integer = 6, fraction = 2) BigDecimal minPrice,
                         @DecimalMin("0") @Digits(integer = 6, fraction = 2) BigDecimal maxPrice,
-                        Boolean favorite, Boolean avoided, Boolean eaten, Boolean includeArchived) { }
+                        Boolean favorite, Boolean avoided, Boolean eaten, Boolean includeArchived,
+                        Source source, @Positive Long merchantId) { }

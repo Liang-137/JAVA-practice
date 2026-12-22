@@ -11,14 +11,18 @@ public final class Models {
 
     public record Canteen(long id, String name, String location, boolean active) { }
     public record Stall(long id, long canteenId, String name, boolean active, String floor) { }
-    public record Dish(long id, long stallId, long canteenId, String name, BigDecimal price,
+    public enum Source { CANTEEN, DELIVERY }
+    public record Merchant(long id, String name, boolean active, boolean editable) { }
+    public record Dish(long id, Long stallId, Long canteenId, Long merchantId, String merchantName,
+                       Source source, String name, BigDecimal price,
                        String category, List<String> flavors, boolean active, boolean available,
                        boolean favorite, boolean avoided, BigDecimal score, String photoUrl, boolean editable) { }
     public record Photo(long id, long dishId, String url, String contentType) { }
     public record PhotoFile(long id, String filename, String contentType) { }
     public record Rating(Integer taste, Integer valueScore, Integer portion, Integer recommendation) { }
     public record MealItem(long dishId, String dishName, int quantity, BigDecimal paidAmount,
-                           Rating rating, String comment) { }
+                           Rating rating, String comment, Source source, Long stallId,
+                           Long merchantId, String merchantName) { }
     public record Meal(long id, LocalDateTime eatenAt, String mealType, String note,
                        BigDecimal totalAmount, List<MealItem> items) { }
     public record Page<T>(List<T> items, int page, int size, long total) { }

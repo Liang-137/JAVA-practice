@@ -60,7 +60,7 @@ class FoodDiaryIntegrationTest {
 
     @BeforeEach void reset() {
         user.current.set(1);
-        for (String table : List.of("meal_items", "meals", "dish_photos", "dish_marks", "dishes", "stalls", "canteens", "app_users"))
+        for (String table : List.of("meal_items", "meals", "dish_photos", "dish_marks", "dishes", "delivery_merchants", "stalls", "canteens", "app_users"))
             db.update("DELETE FROM " + table);
         db.update("INSERT INTO app_users(id,display_name) VALUES(1,'测试用户一'),(2,'测试用户二')");
         canteenId = catalog.createCanteen(new CanteenInput("第一食堂", "东区")).id();
@@ -76,7 +76,7 @@ class FoodDiaryIntegrationTest {
         return new MealInput(LocalDateTime.of(2020, 1, day, 12, 0), MealType.LUNCH, "", List.of(items));
     }
     DishQuery filter(BigDecimal max, String flavor, Boolean eaten, Boolean archived) {
-        return new DishQuery(null,null,null,null,flavor,null,max,null,null,eaten,archived);
+        return new DishQuery(null,null,null,null,flavor,null,max,null,null,eaten,archived,null,null);
     }
     @Test void mealTotalsUseActualPaymentAndCountMealsInsteadOfDishes() {
         var rice = dish("牛肉饭", "15.00", "微辣");
@@ -493,6 +493,114 @@ class FoodDiaryIntegrationTest {
         assertThat(response.statusCode()).isEqualTo(413);
         assertThat(response.body()).contains("FILE_TOO_LARGE","6MB");
         assertThat(meals.list(null,null,1,1).total()).isZero();
+    }
+
+    @Autowired tools.jackson.databind.ObjectMapper json;
+
+    long merchant(String name) throws Exception {
+        var created = request("POST","/api/merchants","{\"name\":\"" + name + "\"}");
+        assertThat(created.statusCode()).as(created.body()).isEqualTo(201);
+        return json.readTree(created.body()).get("id").asLong();
+    }
+
+    String deliveryDish(long id) {
+        return """
+                {"merchantId":%d,"name":"米线","price":16,"category":"面食","flavors":["微辣"]}
+                """.formatted(id);
+    }
+
+    @Test void merchantLifecycleIsIndependentOfCampusAndLimitedToCreator() throws Exception {
+        long id = merchant("  邻家面馆 ");
+        String path = "/api/merchants/" + id;
+        assertThat(request("GET","/api/merchants",null).body()).contains("邻家面馆");
+        assertThat(request("GET","/api/stalls",null).body()).doesNotContain("邻家面馆");
+        assertThat(request("POST","/api/merchants","{\"name\":\"邻家面馆\"}").statusCode()).isEqualTo(409);
+        assertThat(request("POST","/api/merchants","{\"name\":\"  \"}").statusCode()).isEqualTo(400);
+        String rename = "{\"name\":\"小馆\"}";
+        user.current.set(2);
+        assertThat(request("GET",path,null).body()).contains("\"editable\":false");
+        assertThat(request("PUT",path,rename).statusCode()).isEqualTo(403);
+        assertThat(request("DELETE",path,null).statusCode()).isEqualTo(403);
+        user.current.set(1);
+        assertThat(request("PUT",path,rename).body()).contains("小馆");
+        assertThat(request("DELETE",path,null).statusCode()).isEqualTo(204);
+        assertThat(request("GET","/api/merchants",null).body()).isEqualTo("[]");
+        assertThat(request("POST","/api/dishes",deliveryDish(id)).statusCode()).isEqualTo(400);
+        assertThat(request("POST",path+"/restore",null).statusCode()).isEqualTo(204);
+        assertThat(request("GET",path,null).body()).contains("\"active\":true");
+    }
+
+    @Test void sourceAndMerchantFiltersApplyToBothRecommendationModes() throws Exception {
+        dish("米线","9","微辣");
+        long id = merchant("东街店");
+        var added = request("POST","/api/dishes",deliveryDish(id));
+        assertThat(added.statusCode()).as(added.body()).isEqualTo(201);
+        assertThat(added.body()).contains("\"source\":\"DELIVERY\"","\"merchantName\":\"东街店\"","\"stallId\":null");
+        long food = json.readTree(added.body()).get("id").asLong();
+        assertThat(request("GET","/api/dishes",null).body()).contains("\"total\":2");
+        assertThat(request("GET","/api/dishes?keyword=%E4%B8%9C%E8%A1%97",null).body()).contains("\"total\":1");
+        for (String endpoint : List.of("/api/dishes","/api/recommendations/random","/api/recommendations/personalized")) {
+            assertThat(request("GET",endpoint+"?source=DELIVERY",null).body()).contains("东街店").doesNotContain("CANTEEN");
+            assertThat(request("GET",endpoint+"?source=CANTEEN",null).body()).contains("CANTEEN").doesNotContain("东街店");
+            assertThat(request("GET",endpoint+"?merchantId="+id,null).body()).contains("东街店").doesNotContain("CANTEEN");
+            assertThat(request("GET",endpoint+"?source=DELIVERY&stallId="+stallId,null).statusCode()).isEqualTo(400);
+        }
+        assertThat(request("GET","/api/recommendations/random?source=DELIVERY&maxPrice=10",null).statusCode()).isEqualTo(404);
+        catalog.mark(food,new MarkInput(false,true));
+        assertThat(request("GET","/api/recommendations/personalized?source=DELIVERY",null).body()).isEqualTo("[]");
+        String both = deliveryDish(id).replace("{","{\"stallId\":" + stallId + ",");
+        assertThat(request("POST","/api/dishes",both).statusCode()).isEqualTo(400);
+        assertThat(request("POST","/api/dishes",deliveryDish(id).replace("merchantId","unknown")).statusCode()).isEqualTo(400);
+        assertThat(request("PUT","/api/dishes/"+food,deliveryDish(id).replace("merchantId","stallId")).statusCode()).isEqualTo(400);
+        assertThat(request("PUT","/api/dishes/"+food,deliveryDish(id).replace("16","19")).statusCode()).isEqualTo(200);
+    }
+
+    @Test void deliveryVisitsReuseWithinMerchantOnlyAndKeepPhotosPrivate() throws Exception {
+        long a = merchant("北店"), b = merchant("南店");
+        String path = "/api/merchants/" + a + "/experiences";
+        var image = png().getBytes();
+        var result = multipart("POST",path,"order",visit(),image);
+        assertThat(result.statusCode()).as(result.body()).isEqualTo(201);
+        assertThat(result.body()).contains("\"dishReused\":false","北店","DELIVERY");
+        assertThat(multipart("POST",path,"order",visit(),image).body()).isEqualTo(result.body());
+        assertThat(multipart("POST","/api/stalls/"+stallId+"/experiences","order",visit(),image).statusCode()).isEqualTo(409);
+        assertThat(multipart("POST",path,null,visit()).body()).contains("\"dishReused\":true");
+        String other = "/api/merchants/"+b+"/experiences";
+        assertThat(multipart("POST",other,null,visit()).body()).contains("\"dishReused\":false");
+        var entry = json.readTree(result.body());
+        long food = entry.get("item").get("dishId").asLong();
+        String selected = visit().replace("{","{\"dishId\":"+food+",");
+        assertThat(multipart("POST",other,null,selected).statusCode()).isEqualTo(400);
+        assertThat(multipart("POST","/api/stalls/"+stallId+"/experiences",null,selected).statusCode()).isEqualTo(400);
+        assertThat(multipart("POST",path,null,selected).statusCode()).isEqualTo(201);
+        user.current.set(2);
+        assertThat(request("GET",entry.get("photos").get(0).asString(),null).statusCode()).isEqualTo(404);
+        assertThat(request("GET","/api/meals?source=DELIVERY",null).body()).contains("\"total\":0");
+        assertThat(request("GET","/api/statistics/monthly?month=2020-01&source=DELIVERY",null).body()).contains("\"mealCount\":0");
+    }
+
+    @Test void personalStatisticsSplitMixedMealsByActualPaymentAndSurviveArchive() throws Exception {
+        long id = merchant("外卖小铺");
+        var response = request("POST","/api/dishes",deliveryDish(id));
+        assertThat(response.statusCode()).isEqualTo(201);
+        long delivery = json.readTree(response.body()).get("id").asLong();
+        long campus = dish("小菜","3","酸").id();
+        meals.create(meal(1,item(delivery,"13.50",4),item(campus,"3",5)));
+        meals.create(meal(2,item(campus,"6",4)));
+        String path = "/api/merchants/"+id;
+        assertThat(request("DELETE",path,null).statusCode()).isEqualTo(204);
+        assertThat(request("GET","/api/dishes?source=DELIVERY",null).body()).contains("\"total\":0");
+        assertThat(request("GET","/api/dishes?source=DELIVERY&includeArchived=true",null).body()).contains("\"available\":false");
+        assertThat(request("GET","/api/recommendations/random?source=DELIVERY",null).statusCode()).isEqualTo(404);
+        String stats = "/api/statistics/monthly?month=2020-01";
+        assertThat(request("GET",stats,null).body()).contains("\"totalAmount\":22.50","\"mealCount\":2");
+        assertThat(request("GET",stats+"&source=DELIVERY",null).body()).contains("\"totalAmount\":13.50","\"mealCount\":1");
+        assertThat(request("GET",stats+"&source=CANTEEN",null).body()).contains("\"totalAmount\":9.00","\"mealCount\":2");
+        assertThat(request("GET","/api/meals?source=DELIVERY",null).body()).contains("\"total\":1","外卖小铺");
+        assertThat(request("GET","/api/meals?source=DELIVERY&dishId="+campus,null).body()).contains("\"total\":0");
+        assertThat(request("GET","/api/rankings?source=DELIVERY",null).body()).contains("米线").doesNotContain("小菜");
+        assertThat(request("POST",path+"/restore",null).statusCode()).isEqualTo(204);
+        assertThat(catalog.dish(delivery).available()).isTrue();
     }
 
     HttpResponse<String> request(String method,String path,String body) throws Exception {

@@ -2,6 +2,7 @@ package cn.edu.campus.food.service;
 
 import cn.edu.campus.food.repository.FoodRepository;
 import cn.edu.campus.food.api.Requests.MealInput;
+import cn.edu.campus.food.domain.Models.Source;
 import cn.edu.campus.food.support.BusinessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -42,9 +43,10 @@ public class MealSubmissions {
         return lookup(key, digest().digest(mapper.writeValueAsBytes(input)));
     }
 
-    Request begin(String key, long stallId, ExperienceService.Input input, List<MultipartFile> photos) throws IOException {
+    Request begin(String key, Source source, long originId, ExperienceService.Input input, List<MultipartFile> photos) throws IOException {
         var hash = digest();
-        hash.update(digest().digest(mapper.writeValueAsBytes(List.of(stallId, input))));
+        var fields = source == Source.CANTEEN ? List.of(originId, input) : List.of(source, originId, input);
+        hash.update(digest().digest(mapper.writeValueAsBytes(fields)));
         for (var photo : photos) hash.update(digest().digest(photo.getBytes()));
         return lookup(key, hash.digest());
     }

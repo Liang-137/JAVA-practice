@@ -15,9 +15,10 @@ public class MealController {
     public MealController(MealService service) { this.service = service; }
     @GetMapping public Page<Meal> list(@RequestParam(required = false) String month,
             @RequestParam(required = false) @Positive Long dishId,
+            @RequestParam(required = false) Source source,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
-        return service.list(month == null ? null : MealService.parseMonth(month), dishId, page, size);
+        return service.list(month == null ? null : MealService.parseMonth(month), dishId, page, size, source);
     }
     @GetMapping("/{id}") public Meal get(@PathVariable long id) { return service.get(id); }
     @PostMapping @ResponseStatus(HttpStatus.CREATED)

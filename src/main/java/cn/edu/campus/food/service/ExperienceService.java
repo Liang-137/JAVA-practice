@@ -15,6 +15,7 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Objects;
 
 @Service
 @Transactional
@@ -52,13 +53,22 @@ public class ExperienceService {
 
     @Transactional(rollbackFor=IOException.class)
     public Entry save(long stallId, Input input, List<MultipartFile> photos, String key) throws IOException {
-        var request = key == null ? null : submissions.begin(key, stallId, input, photos);
+        return save(Source.CANTEEN, stallId, input, photos, key);
+    }
+
+    @Transactional(rollbackFor=IOException.class)
+    public Entry save(Source source, long originId, Input input, List<MultipartFile> photos, String key) throws IOException {
+        var request = key == null ? null : submissions.begin(key, source, originId, input, photos);
         if (request != null && request.previous() != null) {
             var old = request.previous();
             return entry(meals.get(old.mealId()), old.dishId(), old.dishReused());
         }
-        db.require("SELECT id FROM stalls WHERE user_id=? AND id=? FOR UPDATE", Id.class, "档口", CatalogService.CATALOG, stallId);
-        var selection = resolveDish(stallId, input);
+        if (source == Source.DELIVERY) {
+            db.require("SELECT id FROM delivery_merchants WHERE id=? FOR UPDATE", Id.class, "外卖商家", originId);
+        } else {
+            db.require("SELECT id FROM stalls WHERE user_id=? AND id=? FOR UPDATE", Id.class, "档口", CatalogService.CATALOG, originId);
+        }
+        var selection = resolveDish(source, originId, input);
         long dishId = selection.id();
         int quantity = input.quantity() == null ? 1 : input.quantity();
         var item = new MealItemInput(dishId, quantity, input.paidAmount(), input.rating(),
@@ -115,26 +125,30 @@ public class ExperienceService {
 
     private Selection existing(Dish dish) {
         if (!dish.active()) throw new BusinessException(HttpStatus.CONFLICT, "DISH_ARCHIVED",
-                "该档口的同名菜品已归档，请联系创建者恢复后再记餐");
+                "该菜品已归档，请联系创建者恢复后再记餐");
         return new Selection(dish.id(), true);
     }
 
-    private Selection resolveDish(long stallId, Input input) {
+    private Selection resolveDish(Source source, long originId, Input input) {
+        Long stallId = source == Source.CANTEEN ? originId : null;
+        Long merchantId = source == Source.DELIVERY ? originId : null;
         if (input.dishId() != null) {
             var selected = catalog.dish(input.dishId());
-            if (selected.stallId() != stallId) throw BusinessException.invalid("该菜品不属于此档口");
+            if (!Objects.equals(selected.stallId(), stallId) || !Objects.equals(selected.merchantId(), merchantId))
+                throw BusinessException.invalid("该菜品不属于选中的档口或外卖商家");
             return existing(selected);
         }
         if (input.dishName() == null || input.dishName().isBlank()) throw BusinessException.invalid("请填写菜名或选择已有菜品");
         String name = input.dishName().strip();
-        var matches = db.query("SELECT id FROM dishes WHERE user_id=? AND stall_id=? AND name=?",
-                Id.class, CatalogService.CATALOG, stallId, name);
+        String column = source == Source.CANTEEN ? "stall_id" : "merchant_id";
+        var matches = db.query("SELECT id FROM dishes WHERE user_id=? AND " + column + "=? AND name=?",
+                Id.class, CatalogService.CATALOG, originId, name);
         if (!matches.isEmpty()) return existing(catalog.dish(matches.get(0).id()));
         int quantity = input.quantity() == null ? 1 : input.quantity();
         var price = input.paidAmount().divide(BigDecimal.valueOf(quantity), 2, java.math.RoundingMode.HALF_UP);
         String category = input.category() == null || input.category().isBlank() ? "未分类" : input.category();
         var flavors = input.flavors() == null ? List.<String>of() : input.flavors();
-        var dish = catalog.createDish(new DishInput(stallId, name, price, category, flavors));
+        var dish = catalog.createDish(new DishInput(stallId, name, price, category, flavors, merchantId, source));
         return new Selection(dish.id(), false);
     }
 
