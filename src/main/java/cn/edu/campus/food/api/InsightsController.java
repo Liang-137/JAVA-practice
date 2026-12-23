@@ -11,7 +11,16 @@ import java.util.List;
 @RequestMapping("/api")
 public class InsightsController {
     private final InsightsService service;
-    public InsightsController(InsightsService service) { this.service = service; }
+    private final MonthlyReportService reports;
+    public InsightsController(InsightsService service, MonthlyReportService reports) {
+        this.service = service;
+        this.reports = reports;
+    }
+
+    @GetMapping("/statistics/monthly-report")
+    public MonthlyReportService.Report monthlyReport(@RequestParam String month) {
+        return reports.report(MealService.parseMonth(month));
+    }
     @GetMapping("/rankings") public List<RankEntry> ranking(
             @RequestParam(defaultValue = "OVERALL") RankingMetric metric,
             @RequestParam(defaultValue = "10") @Min(1) @Max(100) int limit,
