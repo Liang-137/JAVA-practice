@@ -130,23 +130,30 @@ public class FoodRepository {
     }
 
     public record MealHeader(long id, java.time.LocalDateTime eatenAt, String mealType, String note) { }
-    public MealHeader mealHeader(long user, long id) {
+    private MealHeader mealHeader(long user, long id) {
         return require("SELECT id,eaten_at,meal_type,note FROM meals WHERE user_id=? AND id=?",
                 MealHeader.class, "用餐记录", user, id);
     }
-    public List<MealItem> mealItems(long id) {
-        return jdbc.query("SELECT * FROM meal_items WHERE meal_id=? ORDER BY id", (rs, row) -> {
+    public List<Meal> meals(List<MealHeader> headers) {
+        if (headers.isEmpty()) return List.of();
+        var rows = new HashMap<Long,List<MealItem>>();
+        var ids = headers.stream().map(MealHeader::id).toArray();
+        String placeholders = String.join(",", Collections.nCopies(ids.length, "?"));
+        jdbc.query("SELECT * FROM meal_items WHERE meal_id IN (" + placeholders + ") ORDER BY id", rs -> {
             Integer taste = rs.getObject("taste", Integer.class);
             Rating rating = taste == null ? null : new Rating(taste, rs.getObject("value_score", Integer.class),
                     rs.getObject("portion", Integer.class), rs.getObject("recommendation", Integer.class));
-            return new MealItem(rs.getLong("dish_id"), rs.getString("dish_name"), rs.getInt("quantity"),
-                    rs.getBigDecimal("paid_amount"), rating, rs.getString("comment"));
-        }, id);
+            rows.computeIfAbsent(rs.getLong("meal_id"), k -> new ArrayList<>()).add(new MealItem(rs.getLong("dish_id"), rs.getString("dish_name"), rs.getInt("quantity"),
+                    rs.getBigDecimal("paid_amount"), rating, rs.getString("comment")));
+        }, ids);
+        return headers.stream().map(header -> {
+            var items = rows.getOrDefault(header.id(), List.of());
+            var total = items.stream().map(MealItem::paidAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+            return new Meal(header.id(), header.eatenAt(), header.mealType(), header.note(), total, List.copyOf(items));
+        }).toList();
     }
+
     public Meal meal(long user, long id) {
-        var header = mealHeader(user, id);
-        var items = mealItems(id);
-        var total = items.stream().map(MealItem::paidAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
-        return new Meal(id, header.eatenAt(), header.mealType(), header.note(), total, items);
+        return meals(List.of(mealHeader(user, id))).get(0);
     }
 }

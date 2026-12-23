@@ -27,6 +27,18 @@ public class MealService {
     public MealService(FoodRepository db, CurrentUser user) { this.db = db; this.user = user; }
 
     public Meal get(long id) { return db.meal(user.id(), id); }
+    public MealInput repeatDraft(long id) {
+        var items = get(id).items().stream().map(item -> {
+            if (!db.dish(user.id(), item.dishId()).available())
+                throw BusinessException.invalid(item.dishName() + " 已归档，请手动选择其他菜品");
+            return new MealItemInput(item.dishId(), item.quantity(), item.paidAmount(), null, "");
+        }).toList();
+        var now = LocalDateTime.now().withSecond(0).withNano(0);
+        int hour = now.getHour();
+        MealType type = hour < 5 || hour >= 21 ? MealType.SNACK : hour < 10 ? MealType.BREAKFAST
+                : hour < 15 ? MealType.LUNCH : MealType.DINNER;
+        return new MealInput(now, type, "", items);
+    }
     public Meal create(MealInput input) {
         long id = db.insert("INSERT INTO meals(user_id,eaten_at,meal_type,note) VALUES(?,?,?,?)",
                 user.id(), input.eatenAt(), input.mealType().name(), input.note().strip());
@@ -48,7 +60,7 @@ public class MealService {
     private void saveItems(long mealId, List<MealItemInput> items, Map<Long,String> originalNames) {
         Set<Long> seen = new HashSet<>();
         for (var item : items) {
-            if (!seen.add(item.dishId())) throw BusinessException.invalid("同一餐中菜品不能重复，请通过 quantity 合并份数");
+            if (!seen.add(item.dishId())) throw BusinessException.invalid("同一餐中菜品不能重复，请合并份数");
             var dish = db.dish(user.id(), item.dishId());
             if (!dish.available() && !originalNames.containsKey(dish.id())) throw BusinessException.invalid("不能为已归档的食堂、档口或菜品新增用餐记录");
             var rating = item.rating();
@@ -61,7 +73,8 @@ public class MealService {
         }
     }
     public void delete(long id) {
-        get(id); db.update("DELETE FROM meals WHERE id=? AND user_id=?", id, user.id());
+        if (db.update("DELETE FROM meals WHERE id=? AND user_id=?", id, user.id()) == 0)
+            throw BusinessException.missing("用餐记录");
     }
     public Page<Meal> list(YearMonth month, Long dishId, Integer page, Integer size) {
         var args = new ArrayList<Object>(); args.add(user.id());
@@ -77,7 +90,7 @@ public class MealService {
         }
         var headers = db.query(sql + " ORDER BY e.eaten_at DESC,e.id DESC", MealHeader.class, args.toArray());
         var selected = CatalogService.page(headers, page, size);
-        return new Page<>(selected.items().stream().map(h -> get(h.id())).toList(), selected.page(), selected.size(), selected.total());
+        return new Page<>(db.meals(selected.items()), selected.page(), selected.size(), selected.total());
     }
     public static YearMonth parseMonth(String value) {
         try { return YearMonth.parse(value, MONTH_FORMAT); }

@@ -20,6 +20,7 @@ public class MealController {
         return service.list(month == null ? null : MealService.parseMonth(month), dishId, page, size);
     }
     @GetMapping("/{id}") public Meal get(@PathVariable long id) { return service.get(id); }
+    @GetMapping("/{id}/repeat") public MealInput repeat(@PathVariable long id) { return service.repeatDraft(id); }
     @PostMapping @ResponseStatus(HttpStatus.CREATED)
     public Meal create(@Valid @RequestBody MealInput input) { return service.create(input); }
     @PutMapping("/{id}") public Meal update(@PathVariable long id, @Valid @RequestBody MealInput input) { return service.update(id, input); }

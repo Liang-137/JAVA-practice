@@ -5,12 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#fff4e3">
     <title>校园食记</title>
-    <link rel="stylesheet" href="styles.css">
-    <script src="campus.js" defer></script>
-    <script src="app.js" defer></script>
+    <link rel="stylesheet" href="styles.css?v=diary-3">
+    <script src="campus.js?v=diary-3" defer></script>
+    <script src="app.js?v=diary-3" defer></script>
 </head>
 <body>
-    <!-- Design prototype: should browsing, filters, or meal history lead the campus dining home? -->
     <header class="masthead">
         <div class="container header-inner">
             <a class="brand" href="#" aria-label="校园食记首页">
@@ -25,17 +24,12 @@
     </main>
     <footer class="container footer">
         <span id="source" role="status"></span>
-        <div class="switcher" id="switcher" role="group" aria-label="切换原型布局" hidden>
-            <button type="button" data-variant="-1" aria-label="上一种原型"><span data-icon="left"></span></button>
-            <span id="variant-label" aria-live="polite"></span>
-            <button type="button" data-variant="1" aria-label="下一种原型"><span data-icon="right"></span></button>
-        </div>
     </footer>
     <nav aria-label="主导航" id="navigation" class="bottom-nav">
         <div class="nav-items">
             <a href="#" data-view="home"><span data-icon="home"></span>首页</a>
             <a href="#catalog" data-view="catalog"><span data-icon="recipe"></span>菜谱</a>
-            <a href="#diary" data-view="diary"><span data-icon="market"></span>我的市集</a>
+            <a href="#diary" data-view="diary"><span data-icon="journal"></span>我的食记</a>
         </div>
     </nav>
     <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
