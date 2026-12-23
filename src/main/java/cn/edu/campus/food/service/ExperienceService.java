@@ -16,6 +16,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
+import java.util.ArrayList;
 
 @Service
 @Transactional
@@ -26,6 +27,13 @@ public class ExperienceService {
                         @Min(1) @Max(100) Integer quantity, @Valid RatingInput rating, @Size(max=1000) String comment,
                         @Size(max=30) String category,
                         @Size(max=8) List<@NotBlank @Size(max=30) @Pattern(regexp="[^,]+") String> flavors) {}
+    public record Line(@Positive Long dishId, @Positive Long stallId, @Size(max=80) String dishName,
+                       @Min(1) @Max(100) int quantity,
+                       @NotNull @DecimalMin("0") @Digits(integer=6,fraction=2) BigDecimal paidAmount,
+                       @Valid RatingInput rating, @Size(max=1000) String comment, @Size(max=30) String category,
+                       @Size(max=8) List<@NotBlank @Size(max=30) @Pattern(regexp="[^,]+") String> flavors) {}
+    public record Receipt(@NotNull @PastOrPresent LocalDateTime eatenAt, @NotNull MealType mealType,
+                          @Size(max=1000) String note, @NotEmpty @Size(max=30) List<@NotNull @Valid Line> items) {}
     public record Id(long id) {}
     public record Entry(long mealId, LocalDateTime eatenAt, MealItem item, List<String> photos, Boolean dishReused) {}
     private record Selection(long id, boolean reused) {}
@@ -78,6 +86,34 @@ public class ExperienceService {
         if (request != null) submissions.complete(request, meal.id(), dishId, selection.reused());
         return entry(meal, dishId, selection.reused());
     }
+
+    @Transactional(rollbackFor=IOException.class)
+    public Meal recordMeal(Receipt receipt, List<MultipartFile> photos) throws IOException {
+        // Lock new dishes' stalls in a stable order before checking duplicate names.
+        for (long id : receipt.items().stream().filter(i -> i.dishId() == null && i.stallId() != null)
+                .map(Line::stallId).distinct().sorted().toList()) {
+            db.require("SELECT id FROM stalls WHERE user_id=? AND id=? FOR UPDATE", Id.class, "档口", CatalogService.CATALOG, id);
+        }
+        var items = new ArrayList<MealItemInput>();
+        for (Line line : receipt.items()) {
+            long dishId;
+            if (line.dishId() != null && line.stallId() == null) {
+                dishId = existing(catalog.dish(line.dishId())).id();
+            } else {
+                if (line.stallId() == null) throw BusinessException.invalid("请选择档口");
+                var input = new Input(line.dishId(), line.dishName(), receipt.eatenAt(), receipt.mealType(),
+                        line.paidAmount(), line.quantity(), line.rating(), line.comment(), line.category(), line.flavors());
+                dishId = resolveDish(Source.CANTEEN, line.stallId(), input).id();
+            }
+            items.add(new MealItemInput(dishId, line.quantity(), line.paidAmount(), line.rating(),
+                    line.comment() == null ? "" : line.comment()));
+        }
+        Meal meal = meals.create(new MealInput(receipt.eatenAt(), receipt.mealType(),
+                receipt.note() == null ? "" : receipt.note(), items));
+        insertPhotos(meal.id(), items.get(0).dishId(), photos);
+        return meal;
+    }
+
 
     private ImageData readImage(MultipartFile photo) throws IOException {
         if (photo.isEmpty() || photo.getSize() > 5 * 1024 * 1024) throw BusinessException.invalid("图片必须非空且不超过 5MB");
@@ -138,6 +174,7 @@ public class ExperienceService {
                 throw BusinessException.invalid("该菜品不属于选中的档口或外卖商家");
             return existing(selected);
         }
+        if (originId <= 0) throw BusinessException.invalid("请选择档口或外卖商家");
         if (input.dishName() == null || input.dishName().isBlank()) throw BusinessException.invalid("请填写菜名或选择已有菜品");
         String name = input.dishName().strip();
         String column = source == Source.CANTEEN ? "stall_id" : "merchant_id";

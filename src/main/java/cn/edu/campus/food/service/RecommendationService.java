@@ -30,8 +30,15 @@ public class RecommendationService {
     }
     public record Suggestion(Dish dish, double points, String reason) {}
 
+    public enum Mode { PERSONALIZED, RANDOM, CHEAP, NEW, RATED, VARIETY }
+
     public List<Suggestion> ranked(DishQuery query) {
-        var history = db.query("""
+        return ranked(query, Mode.PERSONALIZED, 0);
+    }
+
+    public List<Suggestion> ranked(DishQuery query, Mode mode, int excludeDays) {
+        boolean needHistory = excludeDays > 0 || mode == Mode.PERSONALIZED || mode == Mode.VARIETY || mode == Mode.NEW;
+        List<History> history = !needHistory ? List.of() : db.query("""
             SELECT i.dish_id,d.flavors,COUNT(*) AS visits,CAST(MAX(m.eaten_at) AS DATE) AS last_visit,
                    COUNT(i.taste) AS ratings,COALESCE(SUM(i.taste),0) AS taste_sum
             FROM meal_items i JOIN meals m ON i.meal_id=m.id JOIN dishes d ON i.dish_id=d.id
@@ -41,21 +48,39 @@ public class RecommendationService {
         var preferences = new HashMap<String, Taste>();
         for (var row : history) {
             byDish.put(row.dishId(), row);
-            if (row.ratings() == 0 || row.flavors().isBlank()) continue;
+            if (mode != Mode.PERSONALIZED || row.ratings() == 0 || row.flavors().isBlank()) continue;
             for (String tag : row.flavors().split(",")) {
                 preferences.merge(tag, new Taste(row.tasteSum(), row.ratings()), Taste::add);
             }
         }
         var today = LocalDate.now();
         var results = new ArrayList<Suggestion>();
-        for (var dish : catalog.candidates(query)) {
-            if (dish.available() && !dish.avoided()) {
-                results.add(score(dish, byDish.get(dish.id()), preferences, today));
-            }
+        for (var dish : catalog.recommendable(query)) {
+            var past = byDish.get(dish.id());
+            if (past != null && (mode == Mode.NEW ||
+                    (excludeDays > 0 && past.lastVisit().isAfter(today.minusDays(excludeDays))))) continue;
+            var reason = switch (mode) {
+                case PERSONALIZED -> null;
+                case RANDOM -> "在符合条件的菜品中随机抽取。";
+                case NEW -> "你还没有吃过这道菜。";
+                case CHEAP -> "按参考单价从低到高推荐。";
+                case RATED -> dish.score() == null ? "暂无个人评分，排在已评分菜品之后。" : "你的综合评分为 " + dish.score() + " 分。";
+                case VARIETY -> past == null ? "还没吃过，试试新口味。" : "上次吃这道菜是在 " + past.lastVisit() + "。";
+            };
+            results.add(reason == null ? score(dish, past, preferences, today) : new Suggestion(dish, 0, reason));
         }
-        // Shuffle before stable sorting so tied dishes have equal chances, including a new user's first choice.
         Collections.shuffle(results);
-        results.sort(Comparator.comparingDouble(Suggestion::points).reversed());
+        Comparator<Suggestion> order = switch (mode) {
+            case PERSONALIZED -> Comparator.comparingDouble(Suggestion::points).reversed();
+            case CHEAP -> Comparator.comparing(s -> s.dish().price());
+            case RATED -> Comparator.comparing(s -> s.dish().score(), Comparator.nullsLast(Comparator.reverseOrder()));
+            case VARIETY -> Comparator.comparing(s -> {
+                var last = byDish.get(s.dish().id());
+                return last == null ? LocalDate.MIN : last.lastVisit();
+            });
+            case NEW, RANDOM -> null;
+        };
+        if (order != null) results.sort(order);
         return results;
     }
 

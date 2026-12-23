@@ -268,3 +268,26 @@ days 包含该月的每一天，每天有 date、amount、mealCount，无消费�
 GET /api/recommendations/personalized 支持菜品查询条件，返回推荐分降序排列的数组，每项包含 dish、points（百分制）和 reason。无候选时返回空数组，排除归档及踩雷菜品。同分随机排序。网页对照当前筛选结果展示推荐，“换一道”按本次排名循环。
 
 口味匹配占 35 分。按本人历次味道评分计算各标签均分，再对目标菜品的标签取平均。历史综合评分占 30 分。两项评分均按（均分 − 1）÷ 4 归一化，缺失值按 3 分处理。每次食用加 5 分，最多 15 分。间隔 7 天及以上或未吃过加 15 分，当天为 0 分，中间按天数等比例计分。收藏加 5 分。
+
+## 多菜记餐、推荐和个人统计
+
+| 方法 | 路径 | 规则 |
+| --- | --- | --- |
+| POST | `/api/meals/record` | multipart 表单，`record` 为 JSON 文件，可附多张 `photos`。新菜、餐、明细和照片同一事务保存，成功返回 201 和整餐 |
+| GET | `/api/meals/{id}/repeat` | 只返回本人记录的草稿，时间和餐次更新，保留份数与实付，评分、备注、照片清空。归档菜品无法重复记录 |
+| GET | `/api/recommendations/personalized` | 可传 `mode` 和 `excludeDays`。排除本人最近 N 个自然日吃过的菜，包含今天，范围 0 到 7，默认 0。无候选返回空数组 |
+| PUT | `/api/budgets/2026-12` | `{"amount":600.00}`，正数，最多 8 位整数、2 位小数，按登录账号和月份覆盖，成功返回 204 |
+| DELETE | `/api/budgets/2026-12` | 清除本人该月预算，返回 204 |
+| GET | `/api/statistics/report?month=2026-12` | 月度账单、预算及余额、较上月金额变化、当月与初次尝试的菜品种数、最常吃的菜和常去食堂、食堂和餐次支出。未设预算时金额及余额为 null，负余额表示超支 |
+| GET | `/api/exploration` | 本人全部用餐记录中的食堂探索进度和成就，仅统计在册食堂及档口，按档口去重 |
+
+`mode` 默认 `PERSONALIZED`，另有 `RANDOM` 随机、`CHEAP` 参考价升序、`NEW` 从未吃过、`RATED` 个人综合分降序（未评分排最后）、`VARIETY` 未吃过优先再按上次用餐日期升序。所有模式都排除踩雷和不可用菜品，同分随机。仅个性化模式使用推荐分。
+
+`record` 示例，已有菜提供 `dishId`，新菜提供 `stallId` 和 `dishName`。同档口同名复用已有菜品。每餐 1 到 30 道不同的菜，照片归第一项。
+
+```json
+{"eatenAt":"2026-12-01T12:00","mealType":"LUNCH","note":"","items":[
+  {"dishId":1,"quantity":1,"paidAmount":12},
+  {"stallId":2,"dishName":"小米粥","quantity":2,"paidAmount":6,"category":"粥","flavors":["清淡"]}
+]}
+```

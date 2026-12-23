@@ -40,6 +40,18 @@ public class MealService {
         submissions.complete(request, meal.id(), null, null);
         return meal;
     }
+    public MealInput repeatDraft(long id) {
+        var items = get(id).items().stream().map(item -> {
+            if (!db.dish(user.id(), item.dishId()).available())
+                throw BusinessException.invalid(item.dishName() + " 已归档，请手动选择其他菜品");
+            return new MealItemInput(item.dishId(), item.quantity(), item.paidAmount(), null, "");
+        }).toList();
+        var now = LocalDateTime.now().withSecond(0).withNano(0);
+        int hour = now.getHour();
+        MealType type = hour < 5 || hour >= 21 ? MealType.SNACK : hour < 10 ? MealType.BREAKFAST
+                : hour < 15 ? MealType.LUNCH : MealType.DINNER;
+        return new MealInput(now, type, "", items);
+    }
     public Meal create(MealInput input) {
         long id = db.insert("INSERT INTO meals(user_id,eaten_at,meal_type,note) VALUES(?,?,?,?)",
                 user.id(), input.eatenAt(), input.mealType().name(), input.note().strip());
@@ -61,7 +73,7 @@ public class MealService {
     private void saveItems(long mealId, List<MealItemInput> items, Map<Long,String> originalNames) {
         Set<Long> seen = new HashSet<>();
         for (var item : items) {
-            if (!seen.add(item.dishId())) throw BusinessException.invalid("同一餐中菜品不能重复，请通过 quantity 合并份数");
+            if (!seen.add(item.dishId())) throw BusinessException.invalid("同一餐中菜品不能重复，请合并份数");
             var dish = db.dish(user.id(), item.dishId());
             if (!dish.available() && !originalNames.containsKey(dish.id())) throw BusinessException.invalid("不能为已归档的食堂、档口、外卖商家或菜品新增用餐记录");
             var rating = item.rating();
@@ -106,7 +118,7 @@ public class MealService {
         args.add(offset);
         var headers = db.query("SELECT e.id,e.eaten_at,e.meal_type,e.note" + sql
                 + " ORDER BY e.eaten_at DESC,e.id DESC LIMIT ? OFFSET ?", MealHeader.class, args.toArray());
-        return new Page<>(headers.stream().map(db::meal).toList(), p, s, total);
+        return new Page<>(db.meals(headers), p, s, total);
     }
     public static YearMonth parseMonth(String value) {
         try { return YearMonth.parse(value, MONTH_FORMAT); }

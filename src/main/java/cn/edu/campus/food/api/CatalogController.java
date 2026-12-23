@@ -23,8 +23,10 @@ public class CatalogController {
     }
 
     @GetMapping("/recommendations/personalized")
-    public List<RecommendationService.Suggestion> personalized(@Valid @ModelAttribute DishQuery query) {
-        return recommendations.ranked(query);
+    public List<RecommendationService.Suggestion> personalized(@Valid @ModelAttribute DishQuery query,
+            @RequestParam(defaultValue="PERSONALIZED") RecommendationService.Mode mode,
+            @RequestParam(defaultValue="0") @Min(0) @Max(7) int excludeDays) {
+        return recommendations.ranked(query, mode, excludeDays);
     }
 
     @GetMapping("/canteens") public List<Canteen> canteens(@RequestParam(defaultValue = "false") boolean includeArchived) { return service.canteens(includeArchived); }

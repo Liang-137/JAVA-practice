@@ -155,33 +155,50 @@ public class FoodRepository {
     }
 
     public record MealHeader(long id, java.time.LocalDateTime eatenAt, String mealType, String note) { }
-    public MealHeader mealHeader(long user, long id) {
+    private MealHeader mealHeader(long user, long id) {
         return require("SELECT id,eaten_at,meal_type,note FROM meals WHERE user_id=? AND id=?",
                 MealHeader.class, "用餐记录", user, id);
     }
+    private static final String MEAL_ITEMS_SELECT = """
+        SELECT i.*,d.stall_id,d.merchant_id,m.name AS merchant_name
+        FROM meal_items i JOIN dishes d ON d.id=i.dish_id
+        LEFT JOIN delivery_merchants m ON m.id=d.merchant_id
+        """;
+    private final RowMapper<MealItem> mealItemMapper = (rs, row) -> {
+        Integer taste = rs.getObject("taste", Integer.class);
+        Rating rating = taste == null ? null : new Rating(taste, rs.getObject("value_score", Integer.class),
+                rs.getObject("portion", Integer.class), rs.getObject("recommendation", Integer.class));
+        Long merchant = rs.getObject("merchant_id", Long.class);
+        return new MealItem(rs.getLong("dish_id"), rs.getString("dish_name"), rs.getInt("quantity"),
+                rs.getBigDecimal("paid_amount"), rating, rs.getString("comment"),
+                merchant == null ? Source.CANTEEN : Source.DELIVERY, rs.getObject("stall_id", Long.class),
+                merchant, rs.getString("merchant_name"));
+    };
+
     public List<MealItem> mealItems(long id) {
-        return jdbc.query("""
-                SELECT i.*,d.stall_id,d.merchant_id,m.name AS merchant_name
-                FROM meal_items i JOIN dishes d ON d.id=i.dish_id
-                LEFT JOIN delivery_merchants m ON m.id=d.merchant_id
-                WHERE i.meal_id=? ORDER BY i.id
-                """, (rs, row) -> {
-            Integer taste = rs.getObject("taste", Integer.class);
-            Rating rating = taste == null ? null : new Rating(taste, rs.getObject("value_score", Integer.class),
-                    rs.getObject("portion", Integer.class), rs.getObject("recommendation", Integer.class));
-            Long merchant = rs.getObject("merchant_id", Long.class);
-            return new MealItem(rs.getLong("dish_id"), rs.getString("dish_name"), rs.getInt("quantity"),
-                    rs.getBigDecimal("paid_amount"), rating, rs.getString("comment"),
-                    merchant == null ? Source.CANTEEN : Source.DELIVERY, rs.getObject("stall_id", Long.class),
-                    merchant, rs.getString("merchant_name"));
-        }, id);
+        return jdbc.query(MEAL_ITEMS_SELECT + " WHERE i.meal_id=? ORDER BY i.id", mealItemMapper, id);
     }
+
+    public List<Meal> meals(List<MealHeader> headers) {
+        if (headers.isEmpty()) return List.of();
+        var rows = new HashMap<Long,List<MealItem>>();
+        var ids = headers.stream().map(MealHeader::id).toArray();
+        String placeholders = String.join(",", Collections.nCopies(ids.length, "?"));
+        jdbc.query(MEAL_ITEMS_SELECT + " WHERE i.meal_id IN (" + placeholders + ") ORDER BY i.id", rs -> {
+            rows.computeIfAbsent(rs.getLong("meal_id"), k -> new ArrayList<>()).add(mealItemMapper.mapRow(rs, 0));
+        }, ids);
+        return headers.stream().map(header -> {
+            var items = rows.getOrDefault(header.id(), List.of());
+            var total = items.stream().map(MealItem::paidAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+            return new Meal(header.id(), header.eatenAt(), header.mealType(), header.note(), total, List.copyOf(items));
+        }).toList();
+    }
+
     public Meal meal(long user, long id) {
         return meal(mealHeader(user, id));
     }
     public Meal meal(MealHeader header) {
-        var items = mealItems(header.id());
-        var total = items.stream().map(MealItem::paidAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
-        return new Meal(header.id(), header.eatenAt(), header.mealType(), header.note(), total, items);
+        return meals(List.of(header)).get(0);
     }
 }
+

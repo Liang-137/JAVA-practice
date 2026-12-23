@@ -144,8 +144,11 @@ public class CatalogService {
     public Page<Dish> dishes(DishQuery query, int page, int size) {
         return page(candidates(query), page, size);
     }
+    List<Dish> recommendable(DishQuery query) {
+        return candidates(query).stream().filter(d -> d.available() && !d.avoided()).toList();
+    }
     public Recommendation recommend(DishQuery query) {
-        var dishes = candidates(query).stream().filter(d -> d.available() && !d.avoided()).toList();
+        var dishes = recommendable(query);
         if (dishes.isEmpty()) throw new BusinessException(org.springframework.http.HttpStatus.NOT_FOUND,
                 "NO_CANDIDATE", "没有符合条件的菜品，请调整预算、口味或类别；踩雷和已归档菜品不会参与推荐");
         var selected = dishes.get(ThreadLocalRandom.current().nextInt(dishes.size()));
