@@ -324,6 +324,85 @@ class FoodDiaryIntegrationTest {
         assertThat(request("GET", "/api/dishes?page=2&size=1", null).body()).contains("\"items\":[]");
     }
 
+    @Autowired ExplorationService exploration;
+
+    @Test void reportCountsMealsAndFirstTastesAndIsolatesBudgets() throws Exception {
+        var month = YearMonth.of(2020, 1);
+        var a = dish("小米粥", "3", "清淡");
+        var b = dish("包子", "2", "咸");
+        meals.create(meal(1, item(a.id(),"3.25",4), item(b.id(),"2",null)));
+        meals.create(meal(3, item(a.id(),"3",5)));
+        assertThat(request("PUT", "/api/budgets/2020-01", "{\"amount\":0}").statusCode()).isEqualTo(400);
+        assertThat(request("PUT", "/api/budgets/2020-01", "{\"amount\":8}").statusCode()).isEqualTo(204);
+        var report = insights.report(month);
+        assertThat(report.expense().mealCount()).isEqualTo(2);
+        assertThat(report.remaining()).isEqualByComparingTo("-0.25");
+        assertThat(report.canteens().get(0).amount()).isEqualByComparingTo("8.25");
+        assertThat(report.newDishes()).isEqualTo(2);
+        assertThat(report.frequentDish()).isEqualTo("小米粥");
+        meals.create(new MealInput(LocalDateTime.of(2020,2,1,0,0), MealType.SNACK,"",List.of(item(a.id(),"3",null))));
+        var feb = insights.report(month.plusMonths(1));
+        assertThat(feb.newDishes()).isZero();
+        assertThat(feb.change()).isEqualByComparingTo("-5.25");
+        assertThat(feb.budget()).isNull();
+        user.current.set(2);
+        assertThat(insights.report(month).budget()).isNull();
+        assertThat(insights.report(month).expense().mealCount()).isZero();
+        user.current.set(1);
+        assertThat(request("DELETE","/api/budgets/2020-01",null).statusCode()).isEqualTo(204);
+        assertThat(insights.report(month).budget()).isNull();
+    }
+
+    @Test void explorationAndRepeatFollowPersonalHistory() throws Exception {
+        var a = dish("粥", "3", "清淡");
+        var b = dish("包子", "2", "咸");
+        var saved = meals.create(meal(2,item(a.id(),"3",5),item(b.id(),"2",4)));
+        var draft = meals.repeatDraft(saved.id());
+        assertThat(draft.items()).hasSize(2).allMatch(i -> i.rating() == null && i.comment().isEmpty());
+        assertThat(draft.items().get(0).paidAmount()).isEqualByComparingTo("3");
+        assertThat(exploration.progress().canteens().get(0).visited()).isOne();
+        assertThat(request("GET","/api/exploration",null).body()).contains("\"unlocked\":true");
+        user.current.set(2);
+        assertThatThrownBy(() -> meals.repeatDraft(saved.id())).isInstanceOf(BusinessException.class);
+        assertThat(exploration.progress().badges()).noneMatch(ExplorationService.Badge::isUnlocked);
+        user.current.set(1);
+        meals.delete(saved.id());
+        assertThat(exploration.progress().canteens().get(0).visited()).isZero();
+        assertThat(exploration.progress().badges()).noneMatch(ExplorationService.Badge::isUnlocked);
+    }
+
+    @Test void recommendationModesAndInclusiveSevenDayWindow() throws Exception {
+        var a = dish("便宜", "1", "咸");
+        var b = dish("高分", "5", "鲜");
+        var c = dish("新菜", "3", "辣");
+        var now = LocalDate.now().atStartOfDay();
+        meals.create(new MealInput(now.minusDays(6),MealType.LUNCH,"",List.of(item(a.id(),"1",3))));
+        meals.create(new MealInput(now.minusDays(7),MealType.LUNCH,"",List.of(item(b.id(),"5",5))));
+        var q = filter(null,null,null,null);
+        var cheap = RecommendationService.Mode.CHEAP;
+        assertThat(recommendations.ranked(q,cheap,0).get(0).dish().id()).isEqualTo(a.id());
+        assertThat(recommendations.ranked(q,cheap,7)).extracting(r -> r.dish().id()).containsExactly(c.id(),b.id());
+        assertThat(recommendations.ranked(q,RecommendationService.Mode.NEW,0)).hasSize(1);
+        assertThat(recommendations.ranked(q,RecommendationService.Mode.RATED,0).get(0).dish().id()).isEqualTo(b.id());
+        assertThat(recommendations.ranked(q,RecommendationService.Mode.VARIETY,0).get(0).dish().id()).isEqualTo(c.id());
+        catalog.mark(c.id(),new MarkInput(false,true));
+        assertThat(recommendations.ranked(q,RecommendationService.Mode.RANDOM,7)).hasSize(1);
+        assertThat(request("GET","/api/recommendations/personalized?excludeDays=8",null).statusCode()).isEqualTo(400);
+    }
+
+    @Test void multiDishReceiptIsAtomicAndKeepsPicturesOnFirstDish() throws Exception {
+        var a = new ExperienceService.Line(null,stallId,"汤",1,BigDecimal.ONE,null,"",null,null);
+        var b = new ExperienceService.Line(null,stallId,"面",2,BigDecimal.TEN,null,"",null,null);
+        var bad = new ExperienceService.Receipt(meal(1).eatenAt(),MealType.LUNCH,"",List.of(a,a));
+        assertThatThrownBy(() -> experiences.recordMeal(bad,List.of())).isInstanceOf(BusinessException.class);
+        assertThat(catalog.candidates(filter(null,null,null,null))).isEmpty();
+        var good = new ExperienceService.Receipt(meal(1).eatenAt(),MealType.LUNCH,"",List.of(a,b));
+        var saved = experiences.recordMeal(good,List.of(png()));
+        assertThat(saved.totalAmount()).isEqualByComparingTo("11");
+        assertThat(saved.items()).hasSize(2);
+        assertThat(experiences.history(saved.items().get(0).dishId(),1,10).items().get(0).photos()).hasSize(1);
+    }
+
     @Test void modestConcurrentRequestsCompleteWithoutServerErrors() throws Exception {
         dish("并发查询菜品","10","清淡");
         var executor = Executors.newFixedThreadPool(8);

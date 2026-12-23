@@ -112,3 +112,10 @@ CREATE TABLE IF NOT EXISTS experience_photos (
   image_data BLOB NOT NULL,
   FOREIGN KEY(meal_id,dish_id) REFERENCES meal_items(meal_id,dish_id) ON DELETE CASCADE
 );
+
+CREATE TABLE IF NOT EXISTS monthly_budgets (
+  user_id BIGINT NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+  budget_month DATE NOT NULL,
+  amount DECIMAL(10,2) NOT NULL CHECK(amount > 0),
+  PRIMARY KEY(user_id,budget_month)
+);

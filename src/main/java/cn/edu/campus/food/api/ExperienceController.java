@@ -2,6 +2,7 @@ package cn.edu.campus.food.api;
 
 import cn.edu.campus.food.domain.Models.Page;
 import cn.edu.campus.food.domain.Models.Source;
+import cn.edu.campus.food.domain.Models.Meal;
 import cn.edu.campus.food.service.ExperienceService;
 import cn.edu.campus.food.service.ExperienceService.*;
 import jakarta.validation.Valid;
@@ -52,6 +53,13 @@ public class ExperienceController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void deletePhoto(@PathVariable long id) {
         service.deletePhoto(id);
+    }
+
+    @PostMapping(value="/meals/record", consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
+    @ResponseStatus(HttpStatus.CREATED)
+    public Meal recordMeal(@RequestPart("record") @Valid Receipt receipt,
+                           @RequestPart(value="photos", required=false) List<MultipartFile> photos) throws IOException {
+        return service.recordMeal(receipt, photos == null ? List.of() : photos);
     }
 
     @GetMapping("/dishes/{dishId}/experiences")
