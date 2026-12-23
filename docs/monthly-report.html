@@ -1,0 +1,452 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>校园食记 · 月度饮食报告示例</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#25342e;background:#f7f5ef;font:15px/1.5 "Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(1024px,94%);margin:32px auto}
+header,.heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+h1,h2,p{margin:0}h1{font-size:30px;letter-spacing:1px}h2{font-size:19px}
+small,.label{color:#66726c;font-size:13px}
+.brand{font-size:14px;color:#186457;font-weight:700;letter-spacing:2px;margin-bottom:4px}
+.period{text-align:right;font-size:18px;font-weight:bold}
+.period small{display:block;font-weight:400}
+section{margin-top:20px;background:#fffefa;border:1px solid #e6e3d9;border-radius:20px;padding:24px 30px}
+#overview{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.metric{padding-left:22px;border-left:1px solid #e5e5da}.metric:first-child{padding-left:0;border:none}
+.metric strong{display:block;font-size:clamp(20px,2.4vw,27px);margin-top:4px}
+.metric:first-child strong{color:#136659}
+.body{display:grid;grid-template-columns:minmax(0,42%) minmax(0,1fr);align-items:center;gap:30px;margin-top:8px}
+svg{display:block;width:100%;overflow:visible;font-family:inherit}
+#pie{max-width:390px;margin:auto}
+.row{display:grid;grid-template-columns:minmax(0,1fr) 21% 19% 19%;align-items:center;gap:2px;text-align:right;font-size:14px;padding:8px 0}
+.row>*:first-child{text-align:left;overflow-wrap:anywhere}
+.group{font-weight:bold;border-block:1px solid #e9e9df;margin-top:8px}
+.caption{font-size:12px;color:#67736e;padding-bottom:0}
+.name{display:flex;gap:9px;align-items:center}
+.name small{display:block;font-size:12px}
+i{height:11px;width:11px;flex-shrink:0;border-radius:3px}
+[data-id]{cursor:pointer}
+.row[data-id]:hover,.row[data-id]:focus-visible{background:#f5f4ec}
+.dim{opacity:.36}
+nav{display:flex;gap:2px;padding:3px;background:#f2f1e9;border-radius:10px}
+button{border:none;background:none;font:inherit;font-size:13px;color:#41534a;padding:6px 12px;border-radius:8px;cursor:pointer}
+button[aria-pressed=true]{color:white;background:#1a6356}
+#trend{margin-top:12px}
+#readout{min-height:22px;text-align:center;color:#55685d;font-size:13px;margin-top:5px}
+@media(max-width:760px){
+main{margin:18px auto}h1{font-size:22px}.period{font-size:15px}
+section{padding:18px 14px;margin-top:14px}.body{grid-template-columns:1fr;gap:6px}
+#overview{grid-template-columns:repeat(2,1fr);gap:15px}.metric:nth-child(odd){border:none;padding-left:0}
+.row{font-size:12px}.name{gap:5px}.name small{font-size:11px}h2{font-size:17px}
+#pie{max-width:335px}button{padding:5px 9px}.heading{flex-wrap:wrap}
+}
+</style>
+<main>
+<header><div><div class="brand">校园食记</div><h1>月度饮食报告</h1></div>
+<div class="period">2026 年 11 月<small>模拟数据 · 接口示例</small></div></header>
+<section id="overview" aria-label="消费分析"></section>
+<section>
+<div class="heading"><h2>用餐来源</h2><small>按实付金额计算</small></div>
+<div class="body">
+<div><svg id="pie" viewBox="-200 -200 400 400" role="img" aria-label="内圈是外卖和食堂的全月占比，外圈是各商家和档口"></svg>
+<p id="readout" aria-live="polite"></p></div>
+<div id="detail"><div class="row caption"><span>商家 / 档口</span><span>实付（元）</span><span>占本类</span><span>占全月</span></div></div>
+</div>
+</section>
+<section><div class="heading"><h2>消费趋势</h2><nav aria-label="趋势范围">
+<button aria-pressed="true" id="six">近六个月</button><button aria-pressed="false" id="daily">本月逐日</button>
+</nav></div>
+<svg id="trend" role="img" aria-label="消费金额折线图"></svg></section>
+</main>
+<script>
+const report = {
+  "summary": {
+    "month": "2026-11",
+    "totalAmount": 813,
+    "mealCount": 48,
+    "averagePerMeal": 16.94,
+    "days": [
+      {
+        "date": "2026-11-01",
+        "amount": 40,
+        "mealCount": 2
+      },
+      {
+        "date": "2026-11-02",
+        "amount": 37,
+        "mealCount": 2
+      },
+      {
+        "date": "2026-11-03",
+        "amount": 16,
+        "mealCount": 1
+      },
+      {
+        "date": "2026-11-04",
+        "amount": 29,
+        "mealCount": 2
+      },
+      {
+        "date": "2026-11-05",
+        "amount": 18,
+        "mealCount": 1
+      },
+      {
+        "date": "2026-11-06",
+        "amount": 36,
+        "mealCount": 2
+      },
+      {
+        "date": "2026-11-07",
+        "amount": 30,
+        "mealCount": 2
+      },
+      {
+        "date": "2026-11-08",
+        "amount": 15,
+        "mealCount": 1
+      },
+      {
+        "date": "2026-11-09",
+        "amount": 34,
+        "mealCount": 2
+      },
+      {
+        "date": "2026-11-10",
+        "amount": 16,
+        "mealCount": 1
+      },
+      {
+        "date": "2026-11-11",
+        "amount": 40,
+        "mealCount": 2
+      },
+      {
+        "date": "2026-11-12",
+        "amount": 37,
+        "mealCount": 2
+      },
+      {
+        "date": "2026-11-13",
+        "amount": 16,
+        "mealCount": 1
+      },
+      {
+        "date": "2026-11-14",
+        "amount": 29,
+        "mealCount": 2
+      },
+      {
+        "date": "2026-11-15",
+        "amount": 18,
+        "mealCount": 1
+      },
+      {
+        "date": "2026-11-16",
+        "amount": 36,
+        "mealCount": 2
+      },
+      {
+        "date": "2026-11-17",
+        "amount": 30,
+        "mealCount": 2
+      },
+      {
+        "date": "2026-11-18",
+        "amount": 15,
+        "mealCount": 1
+      },
+      {
+        "date": "2026-11-19",
+        "amount": 34,
+        "mealCount": 2
+      },
+      {
+        "date": "2026-11-20",
+        "amount": 16,
+        "mealCount": 1
+      },
+      {
+        "date": "2026-11-21",
+        "amount": 40,
+        "mealCount": 2
+      },
+      {
+        "date": "2026-11-22",
+        "amount": 37,
+        "mealCount": 2
+      },
+      {
+        "date": "2026-11-23",
+        "amount": 16,
+        "mealCount": 1
+      },
+      {
+        "date": "2026-11-24",
+        "amount": 29,
+        "mealCount": 2
+      },
+      {
+        "date": "2026-11-25",
+        "amount": 18,
+        "mealCount": 1
+      },
+      {
+        "date": "2026-11-26",
+        "amount": 36,
+        "mealCount": 2
+      },
+      {
+        "date": "2026-11-27",
+        "amount": 30,
+        "mealCount": 2
+      },
+      {
+        "date": "2026-11-28",
+        "amount": 15,
+        "mealCount": 1
+      },
+      {
+        "date": "2026-11-29",
+        "amount": 34,
+        "mealCount": 2
+      },
+      {
+        "date": "2026-11-30",
+        "amount": 16,
+        "mealCount": 1
+      }
+    ]
+  },
+  "previousTotal": 744,
+  "changeAmount": 69,
+  "changePercent": 9.27,
+  "trend": [
+    {
+      "month": "2026-06",
+      "totalAmount": 625
+    },
+    {
+      "month": "2026-07",
+      "totalAmount": 530
+    },
+    {
+      "month": "2026-08",
+      "totalAmount": 682
+    },
+    {
+      "month": "2026-09",
+      "totalAmount": 655
+    },
+    {
+      "month": "2026-10",
+      "totalAmount": 744
+    },
+    {
+      "month": "2026-11",
+      "totalAmount": 813
+    }
+  ],
+  "sources": [
+    {
+      "source": "DELIVERY",
+      "amount": 330,
+      "sharePercent": 40.59,
+      "children": [
+        {
+          "id": 1,
+          "name": "青禾小馆",
+          "canteenName": null,
+          "floor": null,
+          "amount": 144,
+          "sharePercent": 17.71,
+          "withinSourcePercent": 43.64
+        },
+        {
+          "id": 2,
+          "name": "南巷米线",
+          "canteenName": null,
+          "floor": null,
+          "amount": 132,
+          "sharePercent": 16.24,
+          "withinSourcePercent": 40
+        },
+        {
+          "id": 3,
+          "name": "谷物轻食",
+          "canteenName": null,
+          "floor": null,
+          "amount": 54,
+          "sharePercent": 6.64,
+          "withinSourcePercent": 16.36
+        }
+      ]
+    },
+    {
+      "source": "CANTEEN",
+      "amount": 483,
+      "sharePercent": 59.41,
+      "children": [
+        {
+          "id": 11,
+          "name": "海南鸡饭",
+          "canteenName": "新北餐厅",
+          "floor": "B1",
+          "amount": 192,
+          "sharePercent": 23.62,
+          "withinSourcePercent": 39.75
+        },
+        {
+          "id": 32,
+          "name": "卤肉饭",
+          "canteenName": "学二餐厅",
+          "floor": "1F",
+          "amount": 135,
+          "sharePercent": 16.61,
+          "withinSourcePercent": 27.95
+        },
+        {
+          "id": 49,
+          "name": "铁板烧",
+          "canteenName": "合一餐厅",
+          "floor": "2F",
+          "amount": 84,
+          "sharePercent": 10.33,
+          "withinSourcePercent": 17.39
+        },
+        {
+          "id": 15,
+          "name": "五谷渔粉",
+          "canteenName": "新北餐厅",
+          "floor": "1F",
+          "amount": 72,
+          "sharePercent": 8.86,
+          "withinSourcePercent": 14.91
+        }
+      ]
+    }
+  ]
+};
+const $ = id => document.getElementById(id);
+const {summary,changeAmount,changePercent}=report;
+const currency = n => '¥'+n.toFixed(2);
+const pct = n => Number(n.toFixed(2))+'%';
+const sign = n => n>0?'+':'';
+function node(parent,tag,attrs={},text) {
+    const n=parent instanceof SVGElement ? document.createElementNS(parent.namespaceURI,tag) : document.createElement(tag);
+    for(const [k,v] of Object.entries(attrs)) n.setAttribute(k,v);
+    if(text!=null)n.textContent=text;
+    parent.append(n);
+    return n;
+}
+for(const [title,value,sub] of [
+    ['本月餐费',currency(summary.totalAmount),'上月 '+currency(report.previousTotal)],
+    ['用餐次数',summary.mealCount+' 次','按整餐计数'],
+    ['平均每餐',currency(summary.averagePerMeal),'按实际支付金额'],
+    ['较上月',sign(changeAmount)+changeAmount.toFixed(2)+' 元',changePercent==null?'暂无可比数据':'环比 '+sign(changePercent)+pct(changePercent)]
+]){
+    const cell=node($('overview'),'div',{class:'metric'});
+    node(cell,'span',{class:'label'},title);
+    node(cell,'strong',{},value);
+    node(cell,'small',{},sub);
+}
+const total=summary.totalAmount, pie=$('pie'), info=$('readout');
+const colors=[['#b25022','#e98245','#f4ac63','#ffce8b'],['#12665d','#309083','#5dafa1','#92c9b5','#b4dbca']];
+const hint='内圈占全月，外圈标注各店在本类中的占比';
+info.textContent=hint;
+function highlight(id,description) {
+    for(const n of document.querySelectorAll('[data-id]')) n.classList.toggle('dim',Boolean(id)&&n.dataset.id!==id);
+    info.textContent=description||hint;
+}
+function link(n,id,text) {
+    n.dataset.id=id;
+    for(const event of ['pointerenter','focus','click']) n.addEventListener(event,()=>highlight(id,text));
+    for(const event of ['pointerleave','blur']) n.addEventListener(event,()=>highlight());
+}
+function sector(start,value,radius,width,color) {
+    const size=value/total*360, gap=size===360?0:Math.min(1,size*.08);
+    return node(pie,'circle',{r:radius,fill:'none',stroke:color,'stroke-width':width,pathLength:360,
+        'stroke-dasharray':(size-gap)+' 360',transform:'rotate('+(start/total*360-90+gap/2)+')'});
+}
+function label(x,y,size,text,color='#263930',weight=500) {
+    return node(pie,'text',{x,y,fill:color,'text-anchor':'middle','font-size':size,'font-weight':weight,'pointer-events':'none'},text);
+}
+label(0,-7,14,'本月餐费','#65736c');
+label(0,19,22,currency(total),'#25342e',700);
+if(!total)info.textContent='本月暂无消费金额';
+let cursor=0;
+report.sources.forEach((g,i)=>{
+    const palette=colors[i], name=g.source==='DELIVERY'?'外卖':'食堂档口';
+    const row=node($('detail'),'div',{class:'row group',style:'color:'+palette[0]});
+    node(row,'span',{},name);
+    for(const v of [g.amount.toFixed(2),'—',pct(g.sharePercent)])node(row,'span',{},v);
+    if(g.amount>0) {
+        sector(cursor,g.amount,99,74,palette[0]);
+        const angle=(cursor+g.amount/2)/total*2*Math.PI;
+        const x=99*Math.sin(angle),y=-99*Math.cos(angle);
+        if(g.sharePercent>=16) {
+            label(x,y-5,13,name,'white');
+            label(x,y+15,15,pct(g.sharePercent),'white',700);
+        }
+    }
+    g.children.forEach((p,k)=>{
+        const id=i+'-'+k,fill=palette[1+k%(palette.length-1)];
+        const line=node($('detail'),'div',{class:'row',tabindex:0});
+        const cell=node(line,'span',{class:'name'});
+        node(cell,'i',{style:'background:'+fill});
+        const title=node(cell,'span',{},p.name);
+        if(p.canteenName)node(title,'small',{},[p.canteenName,p.floor].filter(Boolean).join(' · '));
+        for(const v of [p.amount.toFixed(2),pct(p.withinSourcePercent),pct(p.sharePercent)])node(line,'span',{},v);
+        const text=p.name+' · 占'+name+' '+pct(p.withinSourcePercent)+' · 占全月 '+pct(p.sharePercent);
+        link(line,id,text);
+        if(p.amount>0) {
+            const slice=sector(cursor,p.amount,165,52,fill);
+            link(slice,id,text);
+            node(slice,'title',{},text);
+            if(p.sharePercent>=6){
+                const mid=(cursor+p.amount/2)/total*2*Math.PI;
+                label(165*Math.sin(mid),165*-Math.cos(mid)+4,12,p.withinSourcePercent.toFixed(1)+'%',
+                    i===1&&k===0?'#fff':i===1?'#093f38':'#5b290d',700);
+            }
+        }
+        cursor+=p.amount;
+    });
+});
+let daily=false;
+function drawTrend(){
+    const chart=$('trend'),values=daily?summary.days.map(d=>d.amount):report.trend.map(d=>d.totalAmount);
+    const w=Math.max(280,chart.clientWidth),h=w<500?160:175;
+    chart.replaceChildren();
+    chart.setAttribute('viewBox','0 0 '+w+' '+(h+30));
+    const max=Math.max(...values,1);
+    const unit=10**Math.floor(Math.log10(max/4))/2;
+    const step=Math.ceil(max/4/unit)*unit;
+    function text(x,y,t,color='#61706a'){
+        node(chart,'text',{x,y,'text-anchor':'middle','font-size':12,fill:color},t);
+    }
+    for(let i=0;i<5;i++){
+        const y=h-(h-23)*i/4;
+        node(chart,'line',{x1:42,y1:y,x2:w-17,y2:y,stroke:'#e9e6db'});
+        text(17,y+4,'¥'+Number((step*i).toFixed(2)));
+    }
+    const coords=values.map((v,i)=>[48+(w-68)*i/(values.length-1),h-v/(4*step)*(h-23)]);
+    node(chart,'polyline',{points:coords.join(' '),fill:'none',stroke:'#1a786a','stroke-width':2.6,'stroke-linejoin':'round'});
+    coords.forEach(([x,y],i)=>{
+        const period=daily?(i+1)+'日':Number(report.trend[i].month.slice(5))+'月';
+        if(!daily||i===0||(i+1)%5===0)text(x,h+22,period);
+        if(!daily)text(x,y-11,currency(values[i]).replace('.00',''),'#154b44');
+        const dot=node(chart,'circle',{cx:x,cy:y,r:daily?3.5:5,fill:'#147c6a',stroke:'white','stroke-width':1.5});
+        node(dot,'title',{},period+' · '+currency(values[i]));
+    });
+    $('daily').setAttribute('aria-pressed',String(daily));
+    $('six').setAttribute('aria-pressed',String(!daily));
+}
+$('six').onclick=()=>{daily=false;drawTrend()};
+$('daily').onclick=()=>{daily=true;drawTrend()};
+window.addEventListener('resize',drawTrend);
+drawTrend();
+</script>
+</html>

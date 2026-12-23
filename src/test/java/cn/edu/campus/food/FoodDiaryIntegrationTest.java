@@ -682,6 +682,104 @@ class FoodDiaryIntegrationTest {
         assertThat(catalog.dish(delivery).available()).isTrue();
     }
 
+    private tools.jackson.databind.JsonNode report(String month) throws Exception {
+        var response = request("GET", "/api/statistics/monthly-report?month=" + month, null);
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+        return json.readTree(response.body());
+    }
+
+    @Test void reportComparesActualPaymentsAcrossYearsAndFillsMissingMonths() throws Exception {
+        long id = dish("米线","18","清淡").id();
+        meals.create(new MealInput(LocalDateTime.of(2019,7,31,23,59),MealType.LUNCH,"",List.of(item(id,"99",null))));
+        meals.create(new MealInput(LocalDateTime.of(2019,8,1,0,0),MealType.LUNCH,"",List.of(item(id,"6.50",null))));
+        meals.create(new MealInput(LocalDateTime.of(2019,12,31,23,59),MealType.LUNCH,"",List.of(item(id,"20",null))));
+        meals.create(meal(1,item(id,"8",null)));
+        meals.create(meal(31,item(id,"7",null)));
+        meals.create(new MealInput(LocalDateTime.of(2020,2,1,0,0),MealType.LUNCH,"",List.of(item(id,"88",null))));
+        var data = report("2020-01");
+        assertThat(data.at("/summary/totalAmount").asDouble()).isEqualTo(15);
+        assertThat(data.at("/summary/mealCount").asInt()).isEqualTo(2);
+        assertThat(data.at("/summary/averagePerMeal").asDouble()).isEqualTo(7.5);
+        assertThat(data.at("/summary/days").size()).isEqualTo(31);
+        assertThat(data.at("/summary/days/30/amount").asDouble()).isEqualTo(7);
+        assertThat(data.get("previousTotal").asDouble()).isEqualTo(20);
+        assertThat(data.get("changeAmount").asDouble()).isEqualTo(-5);
+        assertThat(data.get("changePercent").asDouble()).isEqualTo(-25);
+        assertThat(data.get("trend").size()).isEqualTo(6);
+        assertThat(data.at("/trend/0/month").asString()).isEqualTo("2019-08");
+        assertThat(data.at("/trend/0/totalAmount").asDouble()).isEqualTo(6.5);
+        assertThat(data.at("/trend/1/totalAmount").asDouble()).isZero();
+        assertThat(data.at("/trend/5/totalAmount").asDouble()).isEqualTo(15);
+    }
+
+    @Test void emptyReportAndLeapMonthHaveNoInventedChangeRate() throws Exception {
+        var empty = report("2020-02");
+        assertThat(empty.at("/summary/days").size()).isEqualTo(29);
+        assertThat(empty.at("/summary/totalAmount").asDouble()).isZero();
+        assertThat(empty.get("changePercent").isNull()).isTrue();
+        assertThat(empty.at("/sources/0/children").size()).isZero();
+        assertThat(empty.at("/sources/1/children").size()).isZero();
+        assertThat(request("GET","/api/statistics/monthly-report?month=2020-13",null).statusCode()).isEqualTo(400);
+        assertThat(request("GET","/api/statistics/monthly-report",null).statusCode()).isEqualTo(400);
+    }
+
+    @Test void reportGroupsActualSpendingBySourceAndLocationEvenForMixedMeals() throws Exception {
+        long shop = merchant("北门饭庄");
+        var delivery = catalog.createDish(new DishInput(null,"盖饭",BigDecimal.TEN,"饭",List.of(),shop,Source.DELIVERY));
+        var soup = catalog.createDish(new DishInput(null,"汤",BigDecimal.ONE,"汤",List.of(),shop,Source.DELIVERY));
+        var noodles = catalog.createDish(new DishInput(null,"面",BigDecimal.TEN,"面",List.of(),merchant("面馆"),Source.DELIVERY));
+        long campus = dish("米饭","1","清淡").id();
+        long otherHall = catalog.createCanteen(new CanteenInput("第二食堂","西区")).id();
+        long otherStall = catalog.createStall(new StallInput(otherHall,"家常菜")).id();
+        long side = catalog.createDish(new DishInput(otherStall,"青菜",BigDecimal.ONE,"菜",List.of())).id();
+        meals.create(meal(1, new MealItemInput(delivery.id(),2,new BigDecimal("24"),null,""),
+                item(soup.id(),"6",null), item(campus,"45",null)));
+        var last = meals.create(meal(2,item(noodles.id(),"10",null),item(side,"15",null)));
+        catalog.setMerchantActive(shop,false);
+        catalog.archiveStall(otherStall);
+        var data = report("2020-01");
+        assertThat(data.at("/summary/mealCount").asInt()).isEqualTo(2);
+        assertThat(data.at("/summary/totalAmount").asDouble()).isEqualTo(100);
+        assertThat(data.get("changePercent").isNull()).isTrue();
+        var outside = data.at("/sources/0");
+        assertThat(outside.get("source").asString()).isEqualTo("DELIVERY");
+        assertThat(outside.get("sharePercent").asDouble()).isEqualTo(40);
+        assertThat(outside.at("/children/0/name").asString()).isEqualTo("北门饭庄");
+        assertThat(outside.at("/children/0/amount").asDouble()).isEqualTo(30);
+        assertThat(outside.at("/children/0/withinSourcePercent").asDouble()).isEqualTo(75);
+        assertThat(outside.at("/children/0/sharePercent").asDouble()).isEqualTo(30);
+        assertThat(outside.at("/children/1/withinSourcePercent").asDouble()).isEqualTo(25);
+        var hall = data.at("/sources/1");
+        assertThat(hall.get("source").asString()).isEqualTo("CANTEEN");
+        assertThat(hall.get("sharePercent").asDouble()).isEqualTo(60);
+        assertThat(hall.get("children").size()).isEqualTo(2);
+        assertThat(hall.at("/children/0/canteenName").asString()).isEqualTo("第一食堂");
+        assertThat(hall.at("/children/1/canteenName").asString()).isEqualTo("第二食堂");
+        assertThat(hall.at("/children/1/withinSourcePercent").asDouble()).isEqualTo(25);
+        user.current.set(2);
+        var own = report("2020-01");
+        assertThat(own.toString()).doesNotContain("北门饭庄","家常菜");
+        assertThat(own.at("/trend/5/totalAmount").asDouble()).isZero();
+        user.current.set(1);
+        meals.delete(last.id());
+        assertThat(report("2020-01").at("/sources/0/children").size()).isEqualTo(1);
+    }
+
+    @Test void freeMealsAndSingleSourceDoNotCreateArtificialShares() throws Exception {
+        long rice = dish("米饭","1","清淡").id();
+        var free = meals.create(meal(3,item(rice,"0",null)));
+        var zero = report("2020-01");
+        assertThat(zero.at("/summary/mealCount").asInt()).isEqualTo(1);
+        assertThat(zero.at("/sources/1/sharePercent").asDouble()).isZero();
+        assertThat(zero.at("/sources/1/children/0/withinSourcePercent").asDouble()).isZero();
+        meals.update(free.id(),meal(3,item(rice,"1.25",null)));
+        var changed = report("2020-01");
+        assertThat(changed.at("/sources/1/children/0/sharePercent").asDouble()).isEqualTo(100);
+        assertThat(changed.at("/sources/0/sharePercent").asDouble()).isZero();
+        assertThat(changed.at("/trend/5/totalAmount").asDouble()).isEqualTo(1.25);
+        assertThat(report("2020-02").get("changePercent").asDouble()).isEqualTo(-100);
+    }
+
     HttpResponse<String> request(String method,String path,String body) throws Exception {
         var builder = HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+path)).timeout(Duration.ofSeconds(15));
         if (body != null) builder.header("Content-Type","application/json");

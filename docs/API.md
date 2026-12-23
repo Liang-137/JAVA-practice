@@ -229,6 +229,29 @@ GET /api/statistics/monthly?month=2026-11
 月度结果字段为 month、totalAmount、mealCount、averagePerMeal、days。
 days 包含该月的每一天，每天有 date、amount、mealCount，无消费日补 0。月份使用半开时间区间 `[当月首日00:00, 下月首日00:00)`，不把下一月零点计入本月。
 
+## 个人月度饮食报告
+
+`GET /api/statistics/monthly-report?month=2026-11` 查询当前登录账号的完整月报。必填月份格式为 `yyyy-MM`，缺失或格式错误返回 400。这个接口同时返回两类来源，无需传 `source`。原有 `/api/statistics/monthly` 保持兼容。
+
+[双层扇形图与消费趋势示例](monthly-report.html) 可以下载后用浏览器离线打开。页面内嵌的是临时账号模拟消费的接口响应。项目网页尚未接入，接入时用当前登录用户选定月份的接口响应替换示例数据。
+
+| 字段 | 用法 |
+| --- | --- |
+| `summary` | 与不筛选来源的月度统计一致，含月总额、用餐次数、平均每餐和每天的实付金额。混合来源的一餐计一次。 |
+| `previousTotal`、`changeAmount` | 上月总额、本月减上月的差额，单位为元。 |
+| `changePercent` | 差额除以上月总额再乘 100。上月为 0 时返回 null，显示“暂无可比数据”。未结束的月份按已经录入的金额与完整上月比较。 |
+| `trend` | 从所选月往前共 6 个月，按时间升序返回 `month` 和 `totalAmount`。缺少记录的月份补零。逐日趋势取 `summary.days`。 |
+| `sources` | 依次为外卖 `DELIVERY` 和食堂档口 `CANTEEN`，包含 `amount`、占全月的 `sharePercent` 和 `children`。 |
+| `sources[].children[]` | 每家商家或档口的 `id`、`name`、`canteenName`、`floor`、`amount`、`sharePercent`、`withinSourcePercent`。商家的食堂和楼层为 null。按金额降序，同额按编号升序。 |
+
+### 用餐来源画在同一张图上
+
+1. 内圈按外卖、食堂的实付金额分区。外圈按相同顺序展开对应的商家和档口。两圈均以全月实付金额为分母计算角度，保证每类的起止边界对齐。
+2. 内圈显示 `sharePercent`。外圈标注 `withinSourcePercent`，明细表同时显示两者。百分数已乘 100，保留两位小数，扇区角度使用原始金额计算，避免舍入后产生缝隙。
+3. 例如月消费 100 元，外卖 40 元，其中某店 30 元。外卖内圈占 40%，该店占外卖 75%，外圈角度为 360° × 30 / 100 = 108°。
+4. 用 `source + id` 区分地点。同名档口按编号分开，显示时附食堂和楼层。已归档的商家、档口和菜品仍计入历史，地点名称取当前目录。
+5. 零元餐计入用餐次数。某类消费为零时该类各项占比返回 0，未发生用餐的类别返回空明细。整月总额为零时显示“本月暂无消费金额”，不绘制扇区。
+
 ## 错误响应
 
 ```json

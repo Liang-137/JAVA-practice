@@ -15,9 +15,16 @@ import org.springframework.http.HttpStatus;
 public class InsightsController {
     private final InsightsService service;
     private final ExplorationService exploration;
-    public InsightsController(InsightsService service, ExplorationService exploration) {
+    private final MonthlyReportService reports;
+    public InsightsController(InsightsService service, ExplorationService exploration, MonthlyReportService reports) {
         this.service = service;
         this.exploration = exploration;
+        this.reports = reports;
+    }
+
+    @GetMapping("/statistics/monthly-report")
+    public MonthlyReportService.Report monthlyReport(@RequestParam String month) {
+        return reports.report(MealService.parseMonth(month));
     }
 
     public record BudgetInput(@NotNull @Positive @Digits(integer=8, fraction=2) BigDecimal amount) {}
