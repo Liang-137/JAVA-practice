@@ -70,7 +70,7 @@ class FoodDiaryIntegrationTest {
         return catalog.createDish(new DishInput(stallId, name, new BigDecimal(price), "米饭", List.of(flavor)));
     }
     MealItemInput item(long id, String paid, Integer score) {
-        return new MealItemInput(id, 1, new BigDecimal(paid), score == null ? null : new RatingInput(score, score, score, score), "");
+        return new MealItemInput(id, 1, new BigDecimal(paid), score == null ? null : new RatingInput(score.doubleValue(), score.doubleValue(), score.doubleValue(), score.doubleValue()), "");
     }
     MealInput meal(int day, MealItemInput... items) {
         return new MealInput(LocalDateTime.of(2020, 1, day, 12, 0), MealType.LUNCH, "", List.of(items));
@@ -115,7 +115,7 @@ class FoodDiaryIntegrationTest {
         assertThatThrownBy(() -> meals.update(saved.id(),meal(2,item(dish.id(),"10",3),item(dish.id(),"20",2))))
                 .isInstanceOf(BusinessException.class);
         assertThat(meals.get(saved.id()).totalAmount()).isEqualByComparingTo("10");
-        assertThat(meals.get(saved.id()).items().get(0).rating().taste()).isEqualTo(5);
+        assertThat(meals.get(saved.id()).items().get(0).rating().taste()).isEqualTo(5.0);
     }
     @Autowired RecommendationService recommendations;
 
@@ -202,6 +202,12 @@ class FoodDiaryIntegrationTest {
         assertThat(experiences.save(other.id(), input, List.of()).item().dishId()).isNotEqualTo(dishId);
         var side = dish("汤", "2", "清淡");
         meals.update(first.mealId(), meal(3, item(dishId, "10", 5), item(side.id(), "2", null)));
+        var updated = meals.increment(first.mealId(), dishId);
+        assertThat(updated.totalAmount()).isEqualByComparingTo("22.00");
+        assertThat(updated.items()).extracting(MealItem::quantity).containsExactly(2, 1);
+        assertThat(updated.items().get(0).photos()).isEqualTo(first.photos());
+        assertThat(updated.items().get(1).photos()).isEmpty();
+        assertThat(updated.items().get(0).rating().taste()).isEqualTo(5.0);
         var history = experiences.history(dishId, 1, 20).items();
         assertThat(history).extracting(ExperienceService.Entry::mealId).containsExactly(first.mealId(), second.mealId());
         assertThat(history.get(0).photos()).hasSize(2).isEqualTo(first.photos());
@@ -300,6 +306,12 @@ class FoodDiaryIntegrationTest {
         }
         assertThat(meals.list(null, null, 1, 20).total()).isEqualTo(1);
         assertThat(meals.get(original.id())).isEqualTo(original);
+        String half = payload.replace("\"taste\":5", "\"taste\":0.5").replace("\"portion\":4", "\"portion\":4.5");
+        assertThat(request("PUT", "/api/meals/" + original.id(), half).statusCode()).isEqualTo(200);
+        var rating = meals.get(original.id()).items().get(0).rating();
+        assertThat(rating.taste()).isEqualTo(0.5);
+        assertThat(rating.portion()).isEqualTo(4.5);
+        assertThat(insights.ranking(RankingMetric.OVERALL,10).get(0).score()).isEqualByComparingTo("3.5");
     }
 
     @Test void monthFiltersRequireFourDigitYearAndValidTwoDigitMonth() throws Exception {
@@ -351,6 +363,36 @@ class FoodDiaryIntegrationTest {
         user.current.set(1);
         assertThat(request("DELETE","/api/budgets/2020-01",null).statusCode()).isEqualTo(204);
         assertThat(insights.report(month).budget()).isNull();
+    }
+
+    @Test void loyaltyCountsPortionsAcrossMealsAndRecalculatesLevels() throws Exception {
+        var rice = dish("滑蛋饭", "15", "清淡");
+        var other = dish("面", "12", "咸");
+        var saved = meals.create(meal(1, item(rice.id(),"15",5),item(other.id(),"12",4)));
+        java.util.function.IntFunction<MealItemInput> portions = n ->
+                new MealItemInput(rice.id(), n, BigDecimal.valueOf(15L*n), null, "");
+        java.util.function.Supplier<ExplorationService.Badge> loyalty = () -> exploration.progress().badges()
+                .stream().filter(b -> b.title().equals("忠实粉丝")).findFirst().orElseThrow();
+        var second = meals.create(meal(2, portions.apply(8)));
+        assertThat(loyalty.get().count()).isEqualTo(9);
+        assertThat(loyalty.get().isUnlocked()).isFalse();
+        meals.increment(saved.id(), rice.id());
+        assertThat(loyalty.get().getLevel()).isOne();
+        assertThat(loyalty.get().rule()).contains("滑蛋饭", "10 份");
+        assertThat(loyalty.get().getGoal()).isEqualTo(20);
+        assertThat(exploration.progress().badges()).filteredOn(b -> b.title().equals("食堂常客"))
+                .extracting(ExplorationService.Badge::count).containsExactly(2L);
+        meals.update(second.id(), meal(2, portions.apply(18)));
+        assertThat(loyalty.get().getLevel()).isEqualTo(2);
+        meals.update(second.id(), meal(2, portions.apply(48)));
+        assertThat(loyalty.get().getLevel()).isEqualTo(3);
+        assertThat(request("GET","/api/exploration",null).body()).contains("\"level\":3", "\"goal\":50");
+        user.current.set(2);
+        assertThat(loyalty.get().count()).isZero();
+        user.current.set(1);
+        meals.delete(second.id());
+        assertThat(loyalty.get().count()).isEqualTo(2);
+        assertThat(loyalty.get().getLevel()).isZero();
     }
 
     @Test void explorationAndRepeatFollowPersonalHistory() throws Exception {

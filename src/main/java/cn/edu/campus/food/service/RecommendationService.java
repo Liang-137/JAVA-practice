@@ -23,10 +23,10 @@ public class RecommendationService {
         this.catalog = catalog;
     }
 
-    public record History(long dishId, String flavors, int visits, LocalDate lastVisit, int ratings, int tasteSum) {}
-    private record Taste(long sum, long count) {
+    public record History(long dishId, String flavors, int visits, LocalDate lastVisit, int ratings, double tasteSum) {}
+    private record Taste(double sum, long count) {
         Taste add(Taste other) { return new Taste(sum + other.sum, count + other.count); }
-        double average() { return (double) sum / count; }
+        double average() { return sum / count; }
     }
     public record Suggestion(Dish dish, double points, String reason) {}
 
@@ -89,12 +89,16 @@ public class RecommendationService {
         double flavorTotal = 0;
         for (String tag : dish.flavors()) {
             var stats = preferences.get(tag);
-            double average = stats == null ? 3 : stats.average();
-            flavorTotal += (average - 1) / 4;
+            if (stats == null) {
+                flavorTotal += 0.5;
+                continue;
+            }
+            double average = stats.average();
+            flavorTotal += (average - 0.5) / 4.5;
             if (average >= 4) reasons.add("你给「" + tag + "」菜品的味道平均打了" + String.format(Locale.ROOT, "%.1f", average) + "分");
         }
         double flavor = dish.flavors().isEmpty() ? 0.5 : flavorTotal / dish.flavors().size();
-        double rating = dish.score() == null ? 0.5 : (dish.score().doubleValue() - 1) / 4;
+        double rating = dish.score() == null ? 0.5 : (dish.score().doubleValue() - 0.5) / 4.5;
         if (dish.score() != null) reasons.add("历史综合评分 " + dish.score().stripTrailingZeros().toPlainString() + "/5");
         int visits = history == null ? 0 : history.visits();
         double frequency = Math.min(visits / 3.0, 1);

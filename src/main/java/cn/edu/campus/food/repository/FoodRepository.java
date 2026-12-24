@@ -160,19 +160,22 @@ public class FoodRepository {
                 MealHeader.class, "用餐记录", user, id);
     }
     private static final String MEAL_ITEMS_SELECT = """
-        SELECT i.*,d.stall_id,d.merchant_id,m.name AS merchant_name
+        SELECT i.*,d.stall_id,d.merchant_id,m.name AS merchant_name,
+               ARRAY(SELECT CONCAT('/api/experience-photos/',p.id) FROM experience_photos p
+                     WHERE p.meal_id=i.meal_id AND p.dish_id=i.dish_id ORDER BY p.id) AS visit_photos
         FROM meal_items i JOIN dishes d ON d.id=i.dish_id
         LEFT JOIN delivery_merchants m ON m.id=d.merchant_id
         """;
     private final RowMapper<MealItem> mealItemMapper = (rs, row) -> {
-        Integer taste = rs.getObject("taste", Integer.class);
-        Rating rating = taste == null ? null : new Rating(taste, rs.getObject("value_score", Integer.class),
-                rs.getObject("portion", Integer.class), rs.getObject("recommendation", Integer.class));
+        Double taste = rs.getObject("taste", Double.class);
+        Rating rating = taste == null ? null : new Rating(taste, rs.getObject("value_score", Double.class),
+                rs.getObject("portion", Double.class), rs.getObject("recommendation", Double.class));
         Long merchant = rs.getObject("merchant_id", Long.class);
         return new MealItem(rs.getLong("dish_id"), rs.getString("dish_name"), rs.getInt("quantity"),
                 rs.getBigDecimal("paid_amount"), rating, rs.getString("comment"),
                 merchant == null ? Source.CANTEEN : Source.DELIVERY, rs.getObject("stall_id", Long.class),
-                merchant, rs.getString("merchant_name"));
+                merchant, rs.getString("merchant_name"),
+                Arrays.stream((Object[]) rs.getArray("visit_photos").getArray()).map(Object::toString).toList());
     };
 
     public List<MealItem> mealItems(long id) {

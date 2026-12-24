@@ -19,10 +19,10 @@ public final class Models {
                        boolean favorite, boolean avoided, BigDecimal score, String photoUrl, boolean editable) { }
     public record Photo(long id, long dishId, String url, String contentType) { }
     public record PhotoFile(long id, String filename, String contentType) { }
-    public record Rating(Integer taste, Integer valueScore, Integer portion, Integer recommendation) { }
+    public record Rating(Double taste, Double valueScore, Double portion, Double recommendation) { }
     public record MealItem(long dishId, String dishName, int quantity, BigDecimal paidAmount,
                            Rating rating, String comment, Source source, Long stallId,
-                           Long merchantId, String merchantName) { }
+                           Long merchantId, String merchantName, List<String> photos) { }
     public record Meal(long id, LocalDateTime eatenAt, String mealType, String note,
                        BigDecimal totalAmount, List<MealItem> items) { }
     public record Page<T>(List<T> items, int page, int size, long total) { }

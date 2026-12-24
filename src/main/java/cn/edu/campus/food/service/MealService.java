@@ -40,6 +40,16 @@ public class MealService {
         submissions.complete(request, meal.id(), null, null);
         return meal;
     }
+    public Meal increment(long id, long dishId) {
+        int changed = db.update("""
+            UPDATE meal_items SET paid_amount=paid_amount+ROUND(paid_amount/quantity,2), quantity=quantity+1
+            WHERE meal_id=? AND dish_id=? AND meal_id IN (SELECT id FROM meals WHERE user_id=?)
+              AND quantity<100 AND paid_amount+ROUND(paid_amount/quantity,2)<=999999.99
+            """, id, dishId, user.id());
+        if (changed == 0) throw BusinessException.invalid("菜品不存在或已达到份数、金额上限");
+        return get(id);
+    }
+
     public MealInput repeatDraft(long id) {
         var items = get(id).items().stream().map(item -> {
             if (!db.dish(user.id(), item.dishId()).available())
@@ -48,8 +58,8 @@ public class MealService {
         }).toList();
         var now = LocalDateTime.now().withSecond(0).withNano(0);
         int hour = now.getHour();
-        MealType type = hour < 5 || hour >= 21 ? MealType.SNACK : hour < 10 ? MealType.BREAKFAST
-                : hour < 15 ? MealType.LUNCH : MealType.DINNER;
+        MealType type = hour >= 5 && hour < 10 ? MealType.BREAKFAST
+                : hour >= 10 && hour < 15 ? MealType.LUNCH : MealType.DINNER;
         return new MealInput(now, type, "", items);
     }
     public Meal create(MealInput input) {

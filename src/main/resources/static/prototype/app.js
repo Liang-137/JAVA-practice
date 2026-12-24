@@ -1,3 +1,4 @@
+document.querySelector('#rice-logo').innerHTML = sprite('logo');
 const main = document.querySelector('#main');
 const dialog = document.querySelector('#dialog');
 
@@ -238,6 +239,7 @@ async function load() {
 
 function view() {
     const hash = location.hash.slice(1);
+    if (hash === 'explore') return 'mine';
     if (hash === 'categories') return 'catalog';
     return Object.hasOwn(pages, hash) ? hash : 'home';
 }
@@ -255,7 +257,7 @@ function place(dish) {
 }
 
 function photo(dish, { decorate = false } = {}) {
-    if (!dish.photoUrl) return '';
+    if (!dish.photoUrl) return `<div class="photo pixel-food">${dishSprite(dish)}</div>`;
     return `<div class="photo"><img src="${escape(dish.photoUrl)}" alt="${decorate ? '' : escape(dish.name)}" loading="lazy"></div>`;
 }
 
@@ -347,8 +349,9 @@ function recommendationControls(label) {
     </div>`;
 }
 
-function repeatButton(id) {
-    return `<button type="button" class="text-button repeat" data-action="repeat" data-meal="${id}">再吃一次</button>`;
+function repeatButton(id, item) {
+    return `<button type="button" class="button repeat" data-action="repeat" data-meal="${id}" data-id="${item.dishId}"
+        aria-label="${escape(item.dishName)}再吃一次，加一份" ${item.quantity >= 100 ? 'disabled' : ''}>再吃一次 +1</button>`;
 }
 
 function heading(title, parent, extra = '') {
@@ -372,8 +375,10 @@ function destinations() {
 }
 
 function homePage() {
-    const login = isGuest() ? '<button class="text-button" data-action="login">登录 / 注册</button>' : '';
-    return `${heading('今天吃什么？', '', login)}
+    return `${heading('今天吃什么？')}
+        <section class="hero"><h2>今日推荐</h2><div id="pick" aria-live="polite">${sprite('noodles')}
+            <strong>${state.dishes.length ? '挑选中…' : '今天的第一道菜'}</strong>
+            <a class="button button--accent" href="#canteens">去选档口</a></div></section>
         ${destinations()}
         <section><h2>帮我选</h2>
             ${entry('sliders', '按条件推荐', '按预算、口味和用餐记录挑选', '#recommend')}
@@ -381,15 +386,42 @@ function homePage() {
         </section>
         <section><h2>我的食记</h2>
             ${entry('heart', '我的收藏', '查看收藏的菜品', 'browse-favorites')}
-            ${entry('clock', '最近吃过', '回顾最近三餐，快速再记一餐', 'recent')}
+            ${entry('clock', '最近吃过', '回顾最近三餐，快速加一份', 'recent')}
         </section>`;
 }
 
+async function loadPick() {
+    const panel = document.querySelector('#pick');
+    if (!panel || !state.online || !state.dishes.length) return;
+    try {
+        const choices = await get('/api/recommendations/personalized?mode=PERSONALIZED');
+        if (!choices.length) {
+            panel.querySelector('strong').textContent = '暂时没有可推荐的菜';
+            return;
+        }
+        function draw(index) {
+            const dish = choices[index].dish;
+            panel.innerHTML = `<button class="feature-food" type="button" title="查看推荐理由">
+                ${dishSprite(dish)}<strong>${escape(dish.name)}</strong>
+                <small>${escape(place(dish))} · ${money(dish.price)}</small></button>
+                <div class="pick-buttons"><button type="button" class="button button--accent" id="swap">换一道</button>
+                <button type="button" class="button" data-action="record" data-id="${dish.id}">记一餐</button></div>`;
+            const detail = panel.querySelector('.feature-food');
+            detail.onclick = () => showDish(dish, detail, {choices, index, mode:'PERSONALIZED'});
+            panel.querySelector('#swap').onclick = () => choices.length > 1
+                ? draw((index + 1) % choices.length) : announce('目前只有一道可推荐的菜');
+        }
+        draw(0);
+    } catch {
+        panel.querySelector('strong').textContent = '暂时无法读取推荐';
+    }
+}
+
 function showRecent(trigger) {
-    const recent = state.meals.map(meal => `<div class="recent-row"><div>
-        <strong>${meal.items.map(item => escape(item.dishName)).join('、')}</strong>
-        <small>${dayLabel(meal.eatenAt)} · ${mealTypes[meal.mealType]} · ${money(meal.totalAmount)}</small></div>
-        ${repeatButton(meal.id)}</div>`).join('');
+    const recent = state.meals.flatMap(meal => meal.items.map(item => `<div class="recent-row"><div>
+        <strong>${escape(item.dishName)} × ${item.quantity}</strong>
+        <small>${dayLabel(meal.eatenAt)} · ${mealTypes[meal.mealType]} · ${money(item.paidAmount)}</small></div>
+        ${repeatButton(meal.id,item)}</div>`)).join('');
     openDialog('最近吃过', `${recent || '<p>还没有用餐记录。</p>'}<a class="button" href="#diary">查看全部食记</a>`, trigger);
 }
 
@@ -420,17 +452,24 @@ function catalogPage() {
 }
 
 function minePage() {
-    return `${heading('我的', '', profile ? '<button class="text-button" data-action="logout">退出登录</button>' : '')}
-        <p>${escape(profile?.displayName || '离线浏览')}</p>
-        <section><h2>菜品标记</h2>
-            ${entry('heart', '我的收藏', '查看收藏的菜品', 'browse-favorites')}
-            ${entry('close', '踩雷记录', '查看或取消踩雷标记', 'browse-avoided')}
-        </section>
-        <section><h2>统计与分析</h2>
-            ${entry('journal', '月度账单', '查看餐费明细，设置每月预算', '#report')}
-            ${entry('chart', '个人口味榜', '按评分查看历史榜单', '#rank')}
-            ${entry('star', '食堂探索', '查看档口进度和美食成就', '#explore')}
-        </section>`;
+    const favorites = state.dishes.filter(d => d.favorite).length;
+    const avoided = state.dishes.filter(d => d.avoided).length;
+    return `<header class="profile">
+        <div class="portrait">${sprite('logo')}</div>
+        <div><span>我的食记</span><h1>${escape(profile?.displayName || '离线浏览')}</h1></div>
+        ${profile ? '<button class="button" data-action="logout">退出登录</button>' : ''}
+    </header>
+    <section class="marks"><h2>菜品标记</h2>
+        ${entry('heart', '我的收藏', favorites + ' 道菜', 'browse-favorites')}
+        ${entry('close', '踩雷记录', avoided + ' 道菜', 'browse-avoided')}
+    </section>
+    <section class="analysis"><h2>统计与分析</h2>
+        ${entry('journal', '月度账单', '消费明细与每月预算', '#report')}
+        ${entry('chart', '个人口味榜', '按评分查看历史榜单', '#rank')}
+    </section>
+    <section class="mine-explore"><h2>食堂探索</h2>
+        <div id="diary-contents" aria-live="polite"></div>
+    </section>`;
 }
 
 function sourceOptions(selected) {
@@ -439,7 +478,7 @@ function sourceOptions(selected) {
 
 function diaryPage() {
     const page = view();
-    const titles = {diary: '食记', report: '月度账单', rank: '个人口味榜', explore: '食堂探索'};
+    const titles = {diary: '食记', report: '月度账单', rank: '个人口味榜'};
     const metrics = {OVERALL:'综合评分', TASTE:'味道', VALUE:'性价比', PORTION:'分量', RECOMMENDATION:'推荐程度'};
     const month = `<input aria-label="选择月份" type="month" id="month" value="${escape(state.month)}">`;
     const source = page === 'rank' ? 'rankSource' : 'diarySource';
@@ -448,7 +487,6 @@ function diaryPage() {
         diary: month + select,
         report: month,
         rank: `<select aria-label="评分维度" id="metric">${Object.entries(metrics).map(([k,v]) => option(k,v,state.metric)).join('')}</select>` + select,
-        explore: '',
     };
     return `${heading(titles[page], page === 'diary' ? '' : 'mine', page === 'diary' ? '<a href="#report">月度账单</a>' : '')}
         <div class="fields">${controls[page]}</div><div id="diary-contents" aria-live="polite"></div>`;
@@ -488,17 +526,77 @@ function monthlyPanel(report) {
     </section>`;
 }
 
+const badgeArt = {
+    初来乍到: 'noodles', 食堂常客: 'calendar', 美食探险家: 'compass', 校园美食家: 'trophy',
+    忠实粉丝: 'heart', 美食评论家: 'review', 摄影达人: 'camera',
+};
+
+function progressMeter(label, count, goal) {
+    const percent = Math.min(100, 100 * count / Math.max(1, goal));
+    return `<div class="meter"><div role="progressbar" aria-label="${escape(label)}" aria-valuemin="0"
+        aria-valuenow="${Math.min(count, goal)}" aria-valuemax="${goal}"><i style="width:${percent}%"></i></div>
+        <b>${count} / ${goal}</b></div>`;
+}
+
+function badgeCard(b) {
+    const tiers = ['未解锁', '铜牌', '银牌', '金牌'];
+    const graded = b.thresholds.length > 1;
+    const complete = b.level === b.thresholds.length;
+    const status = graded ? tiers[b.level] : b.unlocked ? '已解锁' : '未解锁';
+    const style = graded ? 'tier-' + b.level : b.unlocked ? 'won' : '';
+    return `<article class="medal ${style}">
+        <div class="badge-top">${sprite(badgeArt[b.title] || 'star')}<strong>${escape(b.title)}</strong></div>
+        <small>${escape(b.rule)}</small>
+        <div class="badge-progress">
+            <div class="tier-line"><b>${status}</b>
+                ${graded ? `<small>${complete ? '已满级' : '下一档 · ' + tiers[b.level+1]}</small>` : ''}
+            </div>
+            ${complete ? '' : progressMeter(b.title,b.count,b.goal)}
+        </div>
+    </article>`;
+}
+
 function explorationPanel({canteens, badges}) {
-    return `<section class="insight"><h2>食堂探索 · 全部时间</h2>
-        <p class="muted">每个在册档口只计一次，已归档的档口不计入进度。</p>
-        ${canteens.map(c => `<div class="bar-row"><span>${escape(c.name)}</span>
-            <progress value="${c.visited}" max="${c.total}" aria-label="${escape(c.name)}"></progress>
-            <strong>${c.visited} / ${c.total}</strong></div>`).join('') || '暂无可探索的档口'}
-        <h3>美食成就 · 已解锁 ${badges.filter(b => b.unlocked).length} / ${badges.length}</h3>
-        <div class="badges">${badges.map(b => `<div class="badge ${b.unlocked ? 'earned' : ''}">
-            <strong>${b.unlocked ? '★' : '☆'} ${escape(b.title)}</strong><small>${escape(b.rule)}</small>
-            <span>${b.unlocked ? '已解锁' : b.count + ' / ' + b.goal}</span></div>`).join('')}</div>
-    </section>`;
+    const visited = canteens.reduce((sum,c) => sum + c.visited, 0);
+    const total = canteens.reduce((sum,c) => sum + c.total, 0);
+    const earned = badges.filter(b => b.unlocked).length;
+    return `<div class="expedition">
+        <div class="explore-total">${sprite('compass')}<div>已探索档口<strong>${visited} / ${total}</strong></div></div>
+        <div class="routes">${canteens.map(c => `<div><strong>${escape(c.name)}</strong>
+            ${progressMeter(c.name,c.visited,c.total)}</div>`).join('') || '暂无档口'}
+            <small>按历史用餐记录去重，已归档档口不计入。</small></div>
+        </div>
+        <section class="achievements"><h2>美食成就 <span>已解锁 ${earned} / ${badges.length}</span></h2>
+        <div class="medals">${badges.map(badgeCard).join('')}</div></section>`;
+}
+
+const lightbox = document.querySelector('#lightbox');
+lightbox.addEventListener('click', () => lightbox.close());
+lightbox.addEventListener('close', () => lightbox.querySelector('img').removeAttribute('src'));
+
+function thumbnail(url, name) {
+    return `<button type="button" class="thumbnail" data-action="zoom">
+        <img loading="lazy" src="${escape(url)}" alt="放大查看${escape(name)}的用餐照片"></button>`;
+}
+
+const starLayers = `<span>${icon('star').repeat(5)}</span>`.repeat(2);
+
+function meanScore(scores) {
+    return scores.length ? scores.reduce((sum,n) => sum + n,0) / scores.length : 0;
+}
+
+function diaryDish(mealId, item) {
+    const average = meanScore(Object.values(item.rating || {}));
+    return `<div class="diary-dish">
+        <div class="dish-title"><strong>${escape(item.dishName)} × ${item.quantity}</strong>
+            ${repeatButton(mealId,item)}</div>
+        <small>${item.source === 'DELIVERY' ? '外卖 · ' + escape(item.merchantName) : '食堂'} · ${money(item.paidAmount)}</small>
+        ${average ? `<div class="diary-score" aria-label="评分 ${average} 星">
+            <div class="star-track" style="--fill:${average*20}%">${starLayers}</div>
+            ${Number(average.toFixed(2))}</div>` : '<small>未评分</small>'}
+        ${item.comment ? `<div class="dish-comment">${escape(item.comment)}</div>` : ''}
+        <div class="visit-images">${item.photos.map(url => thumbnail(url,item.dishName)).join('')}</div>
+    </div>`;
 }
 
 let diaryRequest = 0;
@@ -511,12 +609,12 @@ async function renderDiary() {
     }
     const request = ++diaryRequest;
     const month = encodeURIComponent(state.month);
-    destination.textContent = '正在读取食记…';
+    if (!destination.querySelector('.meal')) destination.textContent = '正在读取食记…';
     try {
         const source = state.diarySource ? '&source=' + state.diarySource : '';
         const page = view();
         let html;
-        if (page === 'explore') {
+        if (page === 'mine') {
             html = explorationPanel(await get('/api/exploration'));
         } else if (page === 'rank') {
             const ranks = await get('/api/rankings?metric=' + state.metric + (state.rankSource ? '&source=' + state.rankSource : ''));
@@ -533,11 +631,9 @@ async function renderDiary() {
                 (meals.length ? `<ul>${meals.map(meal => `<li class="meal">
                     <div class="panel-title"><time datetime="${escape(meal.eatenAt)}">${dayLabel(meal.eatenAt)} · ${mealTypes[meal.mealType]} ${escape(meal.eatenAt.slice(11,16))}</time>
                     <strong>${money(meal.totalAmount)}</strong></div>
-                    ${meal.items.map(item => `<p>${escape(item.dishName)} × ${item.quantity}
-                        <small>${item.source === 'DELIVERY' ? '外卖 · ' + escape(item.merchantName) : '食堂'} · ${money(item.paidAmount)}</small>
-                        ${escape(item.comment)}</p>`).join('')}
+                    ${meal.items.map(item => diaryDish(meal.id,item)).join('')}
                     ${meal.note ? `<p>备注：${escape(meal.note)}</p>` : ''}${mealActions(meal.id)}
-                </li>`).join('')}</ul>` : empty('这个月暂无符合条件的记录', '点击底栏「记一餐」添加记录。'));
+                </li>`).join('')}</ul>` : empty('这个月暂无符合条件的记录', '点击「记一餐」添加记录。'));
         }
         if (request === diaryRequest) destination.innerHTML = html;
     } catch {
@@ -567,7 +663,7 @@ function editBudget(trigger) {
 const pages = {
     home: homePage, catalog: catalogPage, recommend: catalogPage, delivery: deliveryPage,
     canteens: () => heading('校内食堂', 'catalog') + directory(),
-    diary: diaryPage, mine: minePage, report: diaryPage, rank: diaryPage, explore: diaryPage,
+    diary: diaryPage, mine: minePage, report: diaryPage, rank: diaryPage,
 };
 
 function isGuest() {
@@ -580,12 +676,15 @@ function render() {
     const current = view();
     const locked = isGuest() && current !== 'home';
     const active = locked ? 'home' : current;
-    const tab = {canteens:'catalog', delivery:'catalog', recommend:'catalog', report:'mine', rank:'mine', explore:'mine'}[active] || active;
+    const tab = {canteens:'catalog', delivery:'catalog', recommend:'catalog', report:'mine', rank:'mine'}[active] || active;
     document.querySelectorAll('#navigation [data-view]').forEach(link => {
         if (link.dataset.view === tab) link.setAttribute('aria-current', 'page');
         else link.removeAttribute('aria-current');
     });
+    document.querySelector('#navigation [data-action=login]').hidden = !isGuest();
+    main.dataset.page = active;
     main.innerHTML = pages[active]();
+    if (active === 'home') loadPick();
     renderResults();
     renderDiary();
     if (locked) showAuth();
@@ -679,12 +778,11 @@ async function loadVisits(id, section) {
                 <strong>${escape(eatenAt.slice(0, 16).replace('T', ' '))}</strong> · ${item.quantity} 份 · ${money(item.paidAmount)}
                 <div class="ratings">${ratings}</div>
                 ${item.comment ? `<p>${escape(item.comment)}</p>` : ''}
-                <div class="visit-images">${photos.map(url => `<div><a href="${escape(url)}" target="_blank" rel="noopener">
-                    <img loading="lazy" src="${escape(url)}" alt="查看本次用餐原图"></a>
+                <div class="visit-images">${photos.map(url => `<div>${thumbnail(url,item.dishName)}
                     <button class="text-button" data-action="replace-photo" data-id="${id}" data-url="${escape(url)}">替换</button>
                     <button class="text-button" data-action="delete-photo" data-id="${id}" data-url="${escape(url)}">删除</button></div>`).join('')}</div>
                 <button class="text-button" data-action="append-photo" data-meal="${mealId}" data-id="${id}">补传照片</button>
-                ${mealActions(mealId)}
+                ${repeatButton(mealId,item)}${mealActions(mealId)}
             </article>`;
         }).join('');
     } catch {
@@ -727,28 +825,43 @@ function record(dish, trigger, origin) {
     }
     const now = campusDate();
     const hour = Number(now.slice(11,13));
-    const mealType = hour < 5 || hour >= 21 ? 'SNACK' : hour < 10 ? 'BREAKFAST' : hour < 15 ? 'LUNCH' : 'DINNER';
+    const mealType = hour >= 5 && hour < 10 ? 'BREAKFAST' : hour >= 10 && hour < 15 ? 'LUNCH' : 'DINNER';
     const item = origin || { dishId: dish?.id ?? '' };
     openReceipt({ eatenAt: now, mealType, items: [item] }, trigger, origin ? '添加菜品并记一餐' : '记一餐');
 }
 
 async function repeatMeal(id, trigger) {
+    const dishId = trigger.dataset.id;
     trigger.disabled = true;
     try {
-        const draft = await writeApi('meals/' + id + '/repeat', 'GET');
-        openReceipt(draft, trigger, '再吃一次');
+        const updated = await writeApi(`meals/${id}/dishes/${dishId}/increment`, 'POST');
+        state.meals = state.meals.map(meal => meal.id === id ? updated : meal);
+        if (trigger.isConnected && dialog.contains(trigger)) {
+            const visits = trigger.closest('#visits');
+            if (visits) await loadVisits(dishId,visits);
+            else showRecent(dialogTrigger);
+        }
+        if (['diary','report','mine'].includes(view())) await renderDiary();
+        announce('已加一份，本餐合计 ' + money(updated.totalAmount));
     } catch (error) {
-        openDialog('无法重复记录', `<p>${escape(error.message)}</p>`, trigger);
-    } finally {
         trigger.disabled = false;
+        announce(error.message);
+        if (dialog.contains(trigger)) trigger.textContent = error.message;
     }
 }
 
 function openReceipt(meal, trigger, title) {
     openDialog(title, `<form class="record-form" id="meal-form">
         ${mealFields(meal)}
-        <label class="field">第一道菜的用餐照片（可多选）<input type="file" name="photos" accept="image/jpeg,image/png" multiple></label>
-        <small>JPG 或 PNG，每张不超过 5 MB，合计建议小于 6 MB。</small>
+        <div class="photo-picker">
+            <label class="photo-add" title="选择照片">
+                <input type="file" name="photos" accept="image/jpeg,image/png" multiple aria-label="添加照片（选填）">
+                ${icon('plus')}
+            </label>
+            <div><strong>添加照片（选填）</strong><small>JPG / PNG，每张最多 5 MB</small>
+                <button type="button" class="text-button" data-clear-photos hidden>清空照片</button>
+            </div>
+        </div>
         <div class="visit-images" id="preview"></div>
         <p class="form-error" role="alert"></p>
         <div class="dialog-actions"><button class="button button--accent" type="submit">保存用餐记录</button>
@@ -776,6 +889,7 @@ async function setMark(dish, mark, trigger) {
         Object.assign(dish, updated);
         Object.assign(state.dishes.find(item => item.id === dish.id), updated);
         renderResults();
+        loadPick();
         renderDiary();
         if (dialog.open && dialog.contains(trigger)) showDish(dish, dialogTrigger);
         announce((dish[mark] ? '已' : '已取消') + (mark === 'favorite' ? '收藏' : '踩雷'));
@@ -786,8 +900,17 @@ async function setMark(dish, mark, trigger) {
     }
 }
 
+function quickDish(name = '', price) {
+    return `<div class="quick-dish"><div class="dish-art">${dishSprite({name, category:''})}</div>
+        <label class="field">菜名<input name="dishName" required maxlength="80" placeholder="例如牛肉面" value="${escape(name)}"></label>
+        ${price === undefined ? '' : `<label class="field">单价（元）<input name="price" type="number" inputmode="decimal" required min="0" max="999999.99" step=".01" placeholder="0.00" value="${price}"></label>`}
+        </div>`;
+}
+
 function metadataFields(dish) {
-    return `<label class="field">菜品分类<input list="categories" name="category" maxlength="30"
+    return `<div class="food-types">${['米饭','面食','炒菜','小吃'].map(type =>
+        `<button type="button" data-kind="${type}">${dishSprite({name:type,category:''})}${type}</button>`).join('')}</div>
+        <label class="field">菜品分类<input list="categories" name="category" maxlength="30"
         value="${escape(dish?.category ?? '')}" placeholder="例如米饭、面食或小吃"></label>
         <label class="field">口味标签<input name="flavors" value="${escape(dish?.flavors.join('，') ?? '')}"
             placeholder="例如：微辣，酸甜"></label><small>用逗号分隔，最多 8 个标签，每个最多 30 字。</small>`;
@@ -826,9 +949,10 @@ function editForm(title, fields, button, trigger, save) {
 function editDish(trigger, dish) {
     const origin = dish ? (dish.merchantId ? {merchantId: dish.merchantId} : {stallId: dish.stallId})
         : { [trigger.dataset.origin]: Number(trigger.dataset.id) };
-    const fields = `<label class="field">菜名<input name="dishName" maxlength="80" value="${escape(dish?.name)}" required></label>
-        <label class="field">参考单价（元）<input name="price" type="number" min="0" max="999999.99" step=".01" value="${dish?.price ?? ''}" required></label>
-        ${metadataFields(dish)}<small>菜名、参考单价、分类和口味会在菜单中共享。</small>`;
+    const location = origin.merchantId ? state.merchants.find(m => m.id === origin.merchantId)?.name :
+        place({stallId:origin.stallId, canteenId:state.stalls.find(s => s.id === origin.stallId)?.canteenId});
+    const fields = `<small>${escape(location)} · 菜单共享</small>${quickDish(dish?.name, dish?.price ?? '')}
+        <details class="optional" ${dish ? 'open' : ''}><summary>分类与口味（选填）</summary>${metadataFields(dish)}</details>`;
     editForm(dish ? '编辑菜品' : '添加菜品', fields, '保存菜品', trigger, async form => {
         const updated = await writeApi(dish ? 'dishes/' + dish.id : 'dishes', dish ? 'PUT' : 'POST',
             {...origin, name: form.elements.dishName.value.trim(), price: Number(form.elements.price.value), ...readMetadata(form)});
@@ -840,11 +964,84 @@ function editDish(trigger, dish) {
 }
 
 function mealActions(id) {
-    return `<div class="visit-actions">${repeatButton(id)}
-        <button type="button" class="text-button" data-action="edit-meal" data-meal="${id}">编辑本餐</button>
-        <button type="button" class="text-button" data-action="delete-meal" data-meal="${id}">删除本餐</button>
+    return `<div class="visit-actions">
+        <button type="button" class="button" data-action="edit-meal" data-meal="${id}">编辑本餐</button>
+        <button type="button" class="button" data-action="delete-meal" data-meal="${id}">删除本餐</button>
     </div>`;
 }
+
+function starRow(key, title, value) {
+    return `<div class="star-row">
+        <span>${title}</span>
+        <div class="star-track" tabindex="0" role="slider" aria-label="${title}" data-score="${key}"
+             aria-valuemin="0" aria-valuemax="5" aria-valuenow="${value}" aria-valuetext="${value ? value + ' 星' : '未评分'}"
+             style="--fill:${value*20}%" title="左半颗为半星，右半颗为整星">
+            ${starLayers}
+        </div>
+        <b>${value || '选填'}</b>
+    </div>`;
+}
+
+function ratingEditor(item) {
+    const scores = Object.values(item.rating || {});
+    const average = meanScore(scores);
+    return `<div class="review">
+        ${starRow('overall', '总评', average)}
+        <button type="button" class="text-button" data-clear-rating ${average ? '' : 'hidden'}>清除</button>
+        <details ${item.comment || new Set(scores).size > 1 ? 'open' : ''}>
+            <summary>分项评分与文字评价（选填）</summary>
+            ${Object.entries(ratingFields).map(([key,title]) => starRow(key,title,item.rating?.[key] || 0)).join('')}
+            <label class="field">本次评价<textarea name="comment" maxlength="1000">${escape(item.comment)}</textarea></label>
+        </details>
+    </div>`;
+}
+
+function setStars(track, value) {
+    const review = track.closest('.review');
+    const set = (el, n) => {
+        el.style.setProperty('--fill', n*20 + '%');
+        el.setAttribute('aria-valuenow', n);
+        el.setAttribute('aria-valuetext', n ? n + ' 星' : '未评分');
+        el.nextElementSibling.textContent = n || '选填';
+    };
+    const overall = review.querySelector('[data-score=overall]');
+    const parts = [...review.querySelectorAll('details .star-track')];
+    if (track === overall || !value) {
+        parts.forEach(el => set(el,value));
+    } else {
+        set(track,value);
+    }
+    const scores = parts.map(el => Number(el.getAttribute('aria-valuenow')));
+    set(overall, scores.every(Boolean) ? meanScore(scores) : 0);
+    review.querySelector('[data-clear-rating]').hidden = !scores.some(Boolean);
+    delete review.closest('form').dataset.key;
+}
+
+dialog.addEventListener('click', event => {
+    const track = event.target.closest('.star-track');
+    if (track) {
+        const box = track.getBoundingClientRect();
+        const half = Math.ceil((event.clientX - box.left) * 10 / box.width);
+        setStars(track, Math.max(1,Math.min(10,half))/2);
+    } else if (event.target.matches('[data-clear-rating]')) {
+        setStars(event.target.closest('.review').querySelector('.star-track'), 0);
+    } else if (event.target.matches('[data-clear-photos]')) {
+        const input = event.target.form.elements.photos;
+        input.value = '';
+        input.dispatchEvent(new Event('change',{bubbles:true}));
+        delete input.form.dataset.key;
+    }
+});
+
+dialog.addEventListener('keydown', event => {
+    const track = event.target;
+    if (!track.matches('.star-track')) return;
+    const value = Number(track.getAttribute('aria-valuenow'));
+    const next = {ArrowLeft:value-.5, ArrowDown:value-.5, ArrowRight:value+.5, ArrowUp:value+.5, Home:0, End:5}[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    setStars(track, Math.max(0,Math.min(5,next)));
+});
 
 function lineFields(item, editing = false) {
     const selected = state.dishes.find(d => d.id === item.dishId);
@@ -858,9 +1055,9 @@ function lineFields(item, editing = false) {
             `<label class="field">所属档口<select name="stallId" required>
                 ${option('', '请选择档口', item.stallId ?? '')}
                 ${state.stalls.map(s => option(s.id,place({stallId:s.id,canteenId:s.canteenId}),item.stallId)).join('')}</select></label>`;
-        choice = `${location}
-            <label class="field">新菜名（名称、单价与分类将共享）<input name="dishName" required maxlength="80" placeholder="例如牛肉面"></label>
-            <details><summary>分类与口味</summary>${metadataFields()}</details>`;
+        choice = `${item.stallId ? `<details class="optional"><summary>${escape(place({stallId:item.stallId, canteenId:state.stalls.find(s=>s.id===item.stallId)?.canteenId}))} · 更换</summary>${location}</details>` : location}
+            ${quickDish()}<small>菜名和参考单价将共享</small>
+            <details class="optional"><summary>分类与口味（选填）</summary>${metadataFields()}</details>`;
     } else {
         choice = `<label class="field">菜品<select name="dishId" required>
             ${!selected ? '<option value="">请选择菜品</option>' : ''}
@@ -869,66 +1066,40 @@ function lineFields(item, editing = false) {
     return `<fieldset data-item data-id="${item.dishId ?? ''}">
         <legend>菜品明细</legend>${choice}
         <div class="fields">
-            <label class="field">份数<input name="quantity" type="number" min="1" max="100" step="1" value="${item.quantity ?? 1}" required></label>
-            <label class="field">这道菜实付（元）<input name="paidAmount" type="number" min="0" max="999999.99" step=".01" value="${item.paidAmount ?? selected?.price ?? ''}" required></label>
+            <label class="field">份数<span class="counter"><button type="button" data-step="-1" aria-label="减一份">−</button><input name="quantity" type="number" min="1" max="100" step="1" value="${item.quantity ?? 1}" required><button type="button" data-step="1" aria-label="加一份">＋</button></span></label>
+            <label class="field">实付（元）<input inputmode="decimal" placeholder="0.00" name="paidAmount" type="number" min="0" max="999999.99" step=".01" value="${item.paidAmount ?? selected?.price ?? ''}" required></label>
         </div>
-        <details ${item.rating || item.comment ? 'open' : ''}><summary>评分与评价（选填）</summary>
-            <div class="fields">${Object.entries(ratingFields).map(([key, label]) => `<label class="field">${label}<select name="${key}">
-                <option value="">未评分</option>${[5,4,3,2,1].map(n => option(n, n + ' 分', item.rating?.[key])).join('')}</select></label>`).join('')}</div>
-            <label class="field">本次评价<textarea name="comment" maxlength="1000">${escape(item.comment)}</textarea></label>
-        </details>
-        ${editing ? '' : '<button type="button" class="text-button remove-item" data-action="remove-item">移除这道菜</button>'}
+        ${ratingEditor(item)}
     </fieldset>`;
 }
 
 function mealFields(meal) {
-    const newDelivery = !!meal.items[0].merchantId && !meal.items[0].dishId;
-    return `<div class="fields">
-        <label class="field">用餐时间<input type="datetime-local" name="eatenAt" step="any" value="${escape(meal.eatenAt.slice(0, 23))}" required></label>
-        <label class="field">餐次<select name="mealType">${Object.entries(mealTypes).map(([k,v]) => option(k,v,meal.mealType)).join('')}</select></label>
-        </div>
-        <div class="lines">${meal.items.map(item => lineFields(item, !!meal.id)).join('')}</div>
-        ${meal.id || newDelivery ? '' : `<div class="dialog-actions">
-            <button class="button" type="button" data-action="add-item">＋ 已有菜品</button>
-            <button class="button" type="button" data-action="new-item">＋ 新建食堂菜</button>
-        </div>`}
-        <strong class="meal-total"></strong>
-        ${newDelivery ? '' : `<label class="field">整餐备注<textarea name="note" maxlength="1000">${escape(meal.note)}</textarea></label>`}`;
+    const time = meal.id ? `<details class="optional"><summary>修改用餐时间、餐次和备注</summary><div class="fields">
+        <label class="field">用餐时间<input type="datetime-local" name="eatenAt" step="any" value="${escape(meal.eatenAt.slice(0,23))}" required></label>
+        <label class="field">餐次<select name="mealType">${Object.entries(mealTypes).filter(([key]) => key !== 'SNACK' || meal.mealType === key).map(([k,v]) => option(k,v,meal.mealType)).join('')}</select></label>
+        </div><label class="field">整餐备注<textarea name="note" maxlength="1000">${escape(meal.note)}</textarea></label></details>`
+        : `<input type="hidden" name="eatenAt" value="${escape(meal.eatenAt)}"><input type="hidden" name="mealType" value="${meal.mealType}">`;
+    return `<div class="lines">${meal.items.map(item => lineFields(item, !!meal.id)).join('')}</div>
+        ${time}
+        <strong class="meal-total"></strong>`;
 }
 
 function updateTotal(form) {
     const lines = form.querySelectorAll('[data-item]');
-    for (const button of form.querySelectorAll('.remove-item')) button.hidden = lines.length === 1;
-    const add = form.querySelector('[data-action="add-item"]');
-    if (add) add.hidden = !state.dishes.length;
     const cents = [...lines].reduce((sum, row) => sum + Math.round(Number(row.elements.paidAmount.value) * 100), 0);
     form.querySelector('.meal-total').textContent = `${lines.length} 道菜 · 合计 ${money(cents / 100)}`;
-}
-
-function addItem(button) {
-    const form = button.form;
-    const lines = form.querySelector('.lines');
-    if (lines.childElementCount >= 30) {
-        form.querySelector('.form-error').textContent = '每餐最多 30 道菜。';
-        return;
-    }
-    const last = lines.lastElementChild.elements;
-    const stallId = last.stallId?.value || state.dishes.find(d => d.id === Number(last.dishId?.value))?.stallId;
-    const item = button.dataset.action === 'new-item' ? {stallId} : {dishId:''};
-    delete form.dataset.key;
-    lines.insertAdjacentHTML('beforeend', lineFields(item));
-    lines.lastElementChild.querySelector('input,select').focus();
-    updateTotal(form);
 }
 
 function readMeal(form) {
     const items = [...form.querySelectorAll('[data-item]')].map(row => {
         const fields = row.elements;
-        const rating = Object.fromEntries(Object.keys(ratingFields).map(key => [key, Number(fields[key].value)]));
+        const rating = Object.fromEntries([...row.querySelectorAll('.review details .star-track')].map(el =>
+            [el.dataset.score, Number(el.getAttribute('aria-valuenow'))]));
         const scores = Object.values(rating);
-        if (scores.some(Boolean) && !scores.every(Boolean)) throw new Error('每道菜请填完四项评分或全部留空。');
+        const rated = scores.every(Boolean);
+        if (scores.some(Boolean) && !rated) throw new Error('每道菜请填完四项评分或全部留空。');
         const item = {quantity: Number(fields.quantity.value), paidAmount: Number(fields.paidAmount.value),
-            comment: fields.comment.value.trim(), rating: scores.every(Boolean) ? rating : null};
+            comment: fields.comment.value.trim(), rating: rated ? rating : null};
         if (fields.dishName) {
             if (!fields.dishName.value.trim()) throw new Error('请填写菜名。');
             const origin = fields.merchantId ? {merchantId: Number(fields.merchantId.value)} : {stallId: Number(fields.stallId.value)};
@@ -993,6 +1164,19 @@ document.addEventListener('click', event => {
         showAuth();
         return;
     }
+    if (control.dataset.step) {
+        const quantity = control.closest('.counter').querySelector('input');
+        quantity.stepUp(Number(control.dataset.step));
+        quantity.dispatchEvent(new Event('input', {bubbles:true}));
+        return;
+    }
+    if (control.dataset.kind) {
+        const scope = control.closest('details');
+        const category = scope.querySelector('[name=category]');
+        category.value = control.dataset.kind;
+        category.dispatchEvent(new Event('input', {bubbles:true}));
+        return;
+    }
     if ('category' in control.dataset) {
         state.category = control.dataset.category;
         main.querySelectorAll('[data-category]').forEach(chip => chip.setAttribute('aria-pressed', chip === control));
@@ -1007,23 +1191,15 @@ document.addEventListener('click', event => {
         case 'recent':
             showRecent(control);
             break;
-        case 'add-item':
-        case 'new-item':
-            addItem(control);
-            break;
-        case 'remove-item': {
-            const form = control.form;
-            if (form.querySelectorAll('[data-item]').length < 2) return;
-            delete form.dataset.key;
-            control.closest('[data-item]').remove();
-            updateTotal(form);
-            break;
-        }
         case 'budget':
             editBudget(control);
             break;
         case 'retry-diary':
             renderDiary();
+            break;
+        case 'zoom':
+            lightbox.querySelector('img').src = control.querySelector('img').src;
+            lightbox.showModal();
             break;
         case 'repeat':
             repeatMeal(Number(control.dataset.meal), control);
@@ -1111,6 +1287,19 @@ main.addEventListener('change', event => {
 
 dialog.addEventListener('input', event => {
     const field = event.target;
+    const scope = field.closest('[data-item],form');
+    if (!scope) return;
+    const art = scope.querySelector('.dish-art');
+    if (art && ['dishName','category'].includes(field.name)) {
+        const category = scope.elements.category.value;
+        art.innerHTML = dishSprite({name:scope.elements.dishName.value,category});
+        scope.querySelectorAll('[data-kind]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.kind === category));
+    }
+
+});
+
+dialog.addEventListener('input', event => {
+    const field = event.target;
     if (field.form?.id === 'meal-form') delete field.form.dataset.key;
     const row = field.closest('[data-item]');
     if (!row) return;
@@ -1128,6 +1317,7 @@ dialog.addEventListener('change', event => {
     if (event.target.name === 'photos') {
         const preview = dialog.querySelector('#preview');
         preview.replaceChildren();
+        dialog.querySelector('[data-clear-photos]').hidden = !event.target.files.length;
         for (const file of event.target.files) {
             if (file.size > 5 * 1024 * 1024 || !['image/png', 'image/jpeg'].includes(file.type)) continue;
             const img = new Image();

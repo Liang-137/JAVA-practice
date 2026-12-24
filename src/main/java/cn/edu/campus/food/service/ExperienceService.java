@@ -84,7 +84,7 @@ public class ExperienceService {
         Meal meal = meals.create(new MealInput(input.eatenAt(), input.mealType(), "", List.of(item)));
         insertPhotos(meal.id(), dishId, photos);
         if (request != null) submissions.complete(request, meal.id(), dishId, selection.reused());
-        return entry(meal, dishId, selection.reused());
+        return entry(photos.isEmpty() ? meal : meals.get(meal.id()), dishId, selection.reused());
     }
 
     @Transactional(rollbackFor=IOException.class)
@@ -111,7 +111,7 @@ public class ExperienceService {
         Meal meal = meals.create(new MealInput(receipt.eatenAt(), receipt.mealType(),
                 receipt.note() == null ? "" : receipt.note(), items));
         insertPhotos(meal.id(), items.get(0).dishId(), photos);
-        return meal;
+        return photos.isEmpty() ? meal : meals.get(meal.id());
     }
 
 
@@ -137,7 +137,7 @@ public class ExperienceService {
         var meal = meals.get(mealId);
         if (meal.items().stream().noneMatch(i -> i.dishId() == dishId)) throw BusinessException.missing("本餐菜品");
         insertPhotos(mealId, dishId, photos);
-        return entry(meal, dishId, null);
+        return entry(meals.get(mealId), dishId, null);
     }
 
     @Transactional(rollbackFor=IOException.class)
@@ -192,10 +192,7 @@ public class ExperienceService {
     private Entry entry(Meal meal, long dishId, Boolean reused) {
         var item = meal.items().stream().filter(i -> i.dishId() == dishId).findFirst()
                 .orElseThrow(MealSubmissions::conflict);
-        var photos = db.query("SELECT id FROM experience_photos WHERE meal_id=? AND dish_id=? ORDER BY id",
-                Id.class, meal.id(), dishId);
-        return new Entry(meal.id(), meal.eatenAt(), item,
-                photos.stream().map(p -> "/api/experience-photos/" + p.id()).toList(), reused);
+        return new Entry(meal.id(), meal.eatenAt(), item, item.photos(), reused);
     }
 
     public Page<Entry> history(long dishId, int page, int size) {

@@ -26,10 +26,15 @@ public final class Requests {
         }
     }
     public record MarkInput(@NotNull Boolean favorite, @NotNull Boolean avoided) { }
-    public record RatingInput(@NotNull @Min(1) @Max(5) Integer taste,
-                              @NotNull @Min(1) @Max(5) Integer valueScore,
-                              @NotNull @Min(1) @Max(5) Integer portion,
-                              @NotNull @Min(1) @Max(5) Integer recommendation) { }
+    public record RatingInput(Double taste, Double valueScore, Double portion, Double recommendation) {
+        @AssertTrue(message = "评分须在 0.5 至 5 星之间，以半星为单位")
+        public boolean isValidRating() {
+            return validStar(taste) && validStar(valueScore) && validStar(portion) && validStar(recommendation);
+        }
+        private static boolean validStar(Double value) {
+            return value != null && value >= 0.5 && value <= 5 && value % 0.5 == 0;
+        }
+    }
     public record MealItemInput(@Positive long dishId, @Min(1) @Max(100) int quantity,
                                 @NotNull @DecimalMin("0.00") @DecimalMax("999999.99")
                                 @Digits(integer = 6, fraction = 2) BigDecimal paidAmount,
