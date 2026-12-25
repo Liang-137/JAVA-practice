@@ -233,7 +233,7 @@ days 包含该月的每一天，每天有 date、amount、mealCount，无消费�
 
 `GET /api/statistics/monthly-report?month=2026-11` 查询当前登录账号的完整月报。必填月份格式为 `yyyy-MM`，缺失或格式错误返回 400。这个接口同时返回两类来源，无需传 `source`。原有 `/api/statistics/monthly` 保持兼容。
 
-[双层扇形图与消费趋势示例](monthly-report.html) 可以下载后用浏览器离线打开。页面内嵌的是临时账号模拟消费的接口响应。项目网页尚未接入，接入时用当前登录用户选定月份的接口响应替换示例数据。
+[双层扇形图与消费趋势示例](monthly-report.html) 可以下载后用浏览器离线打开。页面内嵌的是临时账号模拟消费的接口响应。正式月度账单已接入该接口，按当前账号和所选月份加载真实数据，离线示例仅用于演示。
 
 | 字段 | 用法 |
 | --- | --- |
@@ -307,11 +307,14 @@ GET /api/recommendations/personalized 支持菜品查询条件，返回推荐分
 
 `mode` 默认 `PERSONALIZED`，另有 `RANDOM` 随机、`CHEAP` 参考价升序、`NEW` 从未吃过、`RATED` 个人综合分降序（未评分排最后）、`VARIETY` 未吃过优先再按上次用餐日期升序。所有模式都排除踩雷和不可用菜品，同分随机。仅个性化模式使用推荐分。
 
-`record` 示例，已有菜提供 `dishId`，新菜提供 `stallId` 和 `dishName`。同档口同名复用已有菜品。每餐 1 到 30 道不同的菜，照片归第一项。
+联合记餐支持 `Idempotency-Key` 请求头。页面每次保存都携带该编号，重试时沿用原编号。同账号、同编号且内容和照片一致时返回原记录，内容不同或原餐已删除时返回 409。为兼容旧客户端，省略编号的请求不去重。
+
+`record` 示例，已有菜提供 `dishId`，新菜提供 `dishName` 和 `stallId`（食堂）或 `merchantId`（外卖），二选一。同一来源同名复用已有菜品。每餐 1 到 30 道不同的菜，上传时按菜品顺序追加同名 `photos` 文件，`record.photoCounts` 按行注明各菜照片张数（如 `[0,2,1]`）。数组长度须与菜品数一致，非负整数之和须等于文件数。省略该字段时兼容旧版，照片归第一项。
 
 ```json
 {"eatenAt":"2026-12-01T12:00","mealType":"LUNCH","note":"","items":[
   {"dishId":1,"quantity":1,"paidAmount":12},
-  {"stallId":2,"dishName":"小米粥","quantity":2,"paidAmount":6,"category":"粥","flavors":["清淡"]}
+  {"stallId":2,"dishName":"小米粥","quantity":2,"paidAmount":6,"category":"粥","flavors":["清淡"]},
+  {"merchantId":3,"dishName":"奶茶","quantity":1,"paidAmount":8}
 ]}
 ```

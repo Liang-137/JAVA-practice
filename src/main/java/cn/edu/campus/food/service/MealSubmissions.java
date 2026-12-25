@@ -44,8 +44,16 @@ public class MealSubmissions {
     }
 
     Request begin(String key, Source source, long originId, ExperienceService.Input input, List<MultipartFile> photos) throws IOException {
-        var hash = digest();
         var fields = source == Source.CANTEEN ? List.of(originId, input) : List.of(source, originId, input);
+        return withPhotos(key, fields, photos);
+    }
+
+    Request begin(String key, ExperienceService.Receipt receipt, List<MultipartFile> photos) throws IOException {
+        return withPhotos(key, List.of("receipt", receipt), photos);
+    }
+
+    private Request withPhotos(String key, Object fields, List<MultipartFile> photos) throws IOException {
+        var hash = digest();
         hash.update(digest().digest(mapper.writeValueAsBytes(fields)));
         for (var photo : photos) hash.update(digest().digest(photo.getBytes()));
         return lookup(key, hash.digest());

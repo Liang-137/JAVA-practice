@@ -58,8 +58,9 @@ public class ExperienceController {
     @PostMapping(value="/meals/record", consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
     @ResponseStatus(HttpStatus.CREATED)
     public Meal recordMeal(@RequestPart("record") @Valid Receipt receipt,
-                           @RequestPart(value="photos", required=false) List<MultipartFile> photos) throws IOException {
-        return service.recordMeal(receipt, photos == null ? List.of() : photos);
+                           @RequestPart(value="photos", required=false) List<MultipartFile> photos,
+                           @RequestHeader(value="Idempotency-Key", required=false) String key) throws IOException {
+        return service.recordMeal(receipt, photos == null ? List.of() : photos, key);
     }
 
     @GetMapping("/dishes/{dishId}/experiences")

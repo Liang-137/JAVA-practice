@@ -290,6 +290,22 @@ class FoodDiaryIntegrationTest {
         assertThat(request("POST","/api/meals",payload.replace("\"taste\":5","\"taste\":6")).statusCode()).isEqualTo(400);
         assertThat(request("POST","/api/meals",payload.replace("18.50","-1")).statusCode()).isEqualTo(400);
     }
+    @Test void backdatedSnackUsesSelectedMonthAndRejectsFutureTime() throws Exception {
+        var id = dish("夜宵","8","清淡").id();
+        String body = """
+                {"eatenAt":"2024-02-29T23:59","mealType":"SNACK","note":"",
+                 "items":[{"dishId":%d,"quantity":1,"paidAmount":8,"comment":""}]}
+                """.formatted(id);
+        assertThat(request("POST","/api/meals",body).statusCode()).isEqualTo(201);
+        var saved = meals.list(YearMonth.of(2024,2),null,1,10).items().get(0);
+        assertThat(saved.eatenAt()).isEqualTo(LocalDateTime.of(2024,2,29,23,59));
+        assertThat(saved.mealType()).isEqualTo(MealType.SNACK.name());
+        assertThat(insights.monthly(YearMonth.of(2024,3)).totalAmount()).isZero();
+        String future = body.replace("2024-02-29T23:59", LocalDateTime.now().plusDays(1).toString());
+        assertThat(request("POST","/api/meals",future).statusCode()).isEqualTo(400);
+        assertThat(meals.list(null,null,1,10).total()).isOne();
+    }
+
     @Test void mealWritesRejectFractionalIntegersAndNumericMealTypes() throws Exception {
         var dish = dish("套餐","10","清淡");
         String payload = """
@@ -433,16 +449,91 @@ class FoodDiaryIntegrationTest {
     }
 
     @Test void multiDishReceiptIsAtomicAndKeepsPicturesOnFirstDish() throws Exception {
-        var a = new ExperienceService.Line(null,stallId,"汤",1,BigDecimal.ONE,null,"",null,null);
-        var b = new ExperienceService.Line(null,stallId,"面",2,BigDecimal.TEN,null,"",null,null);
-        var bad = new ExperienceService.Receipt(meal(1).eatenAt(),MealType.LUNCH,"",List.of(a,a));
-        assertThatThrownBy(() -> experiences.recordMeal(bad,List.of())).isInstanceOf(BusinessException.class);
+        var a = new ExperienceService.Line(null,stallId,null,"汤",1,BigDecimal.ONE,null,"",null,null);
+        var b = new ExperienceService.Line(null,stallId,null,"面",2,BigDecimal.TEN,null,"",null,null);
+        var bad = new ExperienceService.Receipt(meal(1).eatenAt(),MealType.LUNCH,"",List.of(a,a),null);
+        assertThatThrownBy(() -> experiences.recordMeal(bad,List.of(),null)).isInstanceOf(BusinessException.class);
         assertThat(catalog.candidates(filter(null,null,null,null))).isEmpty();
-        var good = new ExperienceService.Receipt(meal(1).eatenAt(),MealType.LUNCH,"",List.of(a,b));
-        var saved = experiences.recordMeal(good,List.of(png()));
+        var good = new ExperienceService.Receipt(meal(1).eatenAt(),MealType.LUNCH,"",List.of(a,b),null);
+        var saved = experiences.recordMeal(good,List.of(png()),null);
         assertThat(saved.totalAmount()).isEqualByComparingTo("11");
         assertThat(saved.items()).hasSize(2);
         assertThat(experiences.history(saved.items().get(0).dishId(),1,10).items().get(0).photos()).hasSize(1);
+    }
+
+    @Test void receiptDistributesPhotosAndRejectsChangedGroupingOnRetry() throws Exception {
+        String path = "/api/meals/record";
+        String body = """
+                {"eatenAt":"2020-01-02T12:00:00","mealType":"LUNCH","photoCounts":[0,2,1],"items":[
+                  {"stallId":%d,"dishName":"饭","quantity":1,"paidAmount":8},
+                  {"merchantId":%d,"dishName":"茶","quantity":1,"paidAmount":5},
+                  {"stallId":%d,"dishName":"汤","quantity":1,"paidAmount":3}]}
+                """.formatted(stallId, merchant("饮品店"), stallId);
+        byte[] image = png().getBytes();
+        for (String counts : List.of("1,2", "0,0,0", "-1,2,2", "null,2,1")) {
+            assertThat(multipart("POST",path,"groups",body.replace("0,2,1",counts),image,image,image)
+                    .statusCode()).isEqualTo(400);
+        }
+        assertThat(multipart("POST",path,"groups",body,image,image,new byte[]{1}).statusCode()).isEqualTo(400);
+        assertThat(meals.list(null,null,1,10).total()).isZero();
+        assertThat(catalog.candidates(filter(null,null,null,null))).isEmpty();
+        for (int i = 0; i < 2; i++)
+            assertThat(multipart("POST",path,"groups",body,image,image,image).statusCode()).isEqualTo(201);
+        assertThat(multipart("POST",path,"groups",body.replace("0,2,1","1,1,1"),image,image,image)
+                .statusCode()).isEqualTo(409);
+        var page = meals.list(null,null,1,10);
+        assertThat(page.total()).isOne();
+        var meal = page.items().get(0);
+        assertThat(meal.items()).extracting(item -> item.photos().size()).containsExactly(0,2,1);
+        var updated = meals.increment(meal.id(),meal.items().get(1).dishId());
+        assertThat(updated.totalAmount()).isEqualByComparingTo("21");
+        assertThat(updated.eatenAt()).isEqualTo(meal.eatenAt());
+        var draft = meals.repeatDraft(meal.id());
+        assertThat(meals.list(null,null,1,10).total()).isOne();
+        var copy = meals.create(draft);
+        assertThat(copy.id()).isNotEqualTo(meal.id());
+        assertThat(copy.items()).allMatch(item -> item.photos().isEmpty());
+        assertThat(meals.get(meal.id()).items()).extracting(item -> item.photos().size()).containsExactly(0,2,1);
+    }
+
+    @Test void mixedReceiptRetriesSaveOneMealAndOnePhoto() throws Exception {
+        String path = "/api/meals/record";
+        String body = """
+                {"eatenAt":"2020-01-02T12:00:00","mealType":"LUNCH","items":[
+                  {"stallId":%d,"dishName":"鸡饭","quantity":1,"paidAmount":12},
+                  {"merchantId":%d,"dishName":"奶茶","quantity":2,"paidAmount":8}]}
+                """.formatted(stallId, merchant("茶铺"));
+        var image = png().getBytes();
+        assertThat(multipart("POST", path, "mixed", body, new byte[]{1}).statusCode()).isEqualTo(400);
+        assertThat(meals.list(null,null,1,10).total()).isZero();
+        Callable<HttpResponse<String>> submit = () -> multipart("POST", path, "mixed", body, image);
+        var pool = Executors.newFixedThreadPool(3);
+        try {
+            var results = pool.invokeAll(List.of(submit, submit, submit));
+            for (var result : results) {
+                assertThat(result.get().statusCode()).isEqualTo(201);
+                assertThat(result.get().body()).isEqualTo(results.get(0).get().body());
+            }
+        } finally { pool.shutdownNow(); }
+        var page = meals.list(null,null,1,10);
+        assertThat(page.total()).isOne();
+        var meal = page.items().get(0);
+        assertThat(meal.totalAmount()).isEqualByComparingTo("20");
+        assertThat(meal.items()).extracting(i -> i.source()).containsExactlyInAnyOrder(Source.CANTEEN, Source.DELIVERY);
+        assertThat(meal.items().stream().mapToInt(i -> i.photos().size()).sum()).isOne();
+        assertThat(multipart("POST", path, "mixed", body, image, image).statusCode()).isEqualTo(409);
+        assertThat(multipart("POST", path, "mixed", body.replace("奶茶","果茶"), image).statusCode()).isEqualTo(409);
+        meals.delete(meal.id());
+        assertThat(submit.call().statusCode()).isEqualTo(409);
+    }
+
+    @Test void receiptRejectsAmbiguousOrigin() throws Exception {
+        String body = """
+                {"eatenAt":"2020-01-02T12:00:00","mealType":"LUNCH","items":[
+                  {"stallId":%d,"merchantId":%d,"dishName":"汤","quantity":1,"paidAmount":5}]}
+                """.formatted(stallId, merchant("汤铺"));
+        assertThat(multipart("POST","/api/meals/record","both",body).statusCode()).isEqualTo(400);
+        assertThat(meals.list(null,null,1,10).total()).isZero();
     }
 
     @Test void modestConcurrentRequestsCompleteWithoutServerErrors() throws Exception {

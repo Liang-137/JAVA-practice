@@ -27,13 +27,14 @@ public class ExperienceService {
                         @Min(1) @Max(100) Integer quantity, @Valid RatingInput rating, @Size(max=1000) String comment,
                         @Size(max=30) String category,
                         @Size(max=8) List<@NotBlank @Size(max=30) @Pattern(regexp="[^,]+") String> flavors) {}
-    public record Line(@Positive Long dishId, @Positive Long stallId, @Size(max=80) String dishName,
+    public record Line(@Positive Long dishId, @Positive Long stallId, @Positive Long merchantId, @Size(max=80) String dishName,
                        @Min(1) @Max(100) int quantity,
                        @NotNull @DecimalMin("0") @Digits(integer=6,fraction=2) BigDecimal paidAmount,
                        @Valid RatingInput rating, @Size(max=1000) String comment, @Size(max=30) String category,
                        @Size(max=8) List<@NotBlank @Size(max=30) @Pattern(regexp="[^,]+") String> flavors) {}
     public record Receipt(@NotNull @PastOrPresent LocalDateTime eatenAt, @NotNull MealType mealType,
-                          @Size(max=1000) String note, @NotEmpty @Size(max=30) List<@NotNull @Valid Line> items) {}
+                          @Size(max=1000) String note, @NotEmpty @Size(max=30) List<@NotNull @Valid Line> items,
+                          @Size(max=30) List<@NotNull @PositiveOrZero Integer> photoCounts) {}
     public record Id(long id) {}
     public record Entry(long mealId, LocalDateTime eatenAt, MealItem item, List<String> photos, Boolean dishReused) {}
     private record Selection(long id, boolean reused) {}
@@ -88,29 +89,59 @@ public class ExperienceService {
     }
 
     @Transactional(rollbackFor=IOException.class)
-    public Meal recordMeal(Receipt receipt, List<MultipartFile> photos) throws IOException {
-        // Lock new dishes' stalls in a stable order before checking duplicate names.
+    public Meal recordMeal(Receipt receipt, List<MultipartFile> photos, String key) throws IOException {
+        var request = key == null ? null : submissions.begin(key, receipt, photos);
+        if (request != null && request.previous() != null) return meals.get(request.previous().mealId());
+
+        for (Line line : receipt.items()) {
+            if (line.stallId() != null && line.merchantId() != null)
+                throw BusinessException.invalid("每道菜只能选择一个档口或外卖商家");
+        }
+        var counts = receipt.photoCounts();
+        if (counts != null && (counts.size() != receipt.items().size()
+                || counts.stream().mapToLong(Integer::longValue).sum() != photos.size()))
+            throw BusinessException.invalid("照片数量与菜品不匹配，请重新选择照片");
+
+        // Always lock stalls before merchants, then by id within each group.
         for (long id : receipt.items().stream().filter(i -> i.dishId() == null && i.stallId() != null)
                 .map(Line::stallId).distinct().sorted().toList()) {
             db.require("SELECT id FROM stalls WHERE user_id=? AND id=? FOR UPDATE", Id.class, "档口", CatalogService.CATALOG, id);
         }
+        for (long id : receipt.items().stream().filter(i -> i.dishId() == null && i.merchantId() != null)
+                .map(Line::merchantId).distinct().sorted().toList()) {
+            db.require("SELECT id FROM delivery_merchants WHERE id=? FOR UPDATE", Id.class, "外卖商家", id);
+        }
         var items = new ArrayList<MealItemInput>();
         for (Line line : receipt.items()) {
             long dishId;
-            if (line.dishId() != null && line.stallId() == null) {
+            if (line.dishId() != null && line.stallId() == null && line.merchantId() == null) {
                 dishId = existing(catalog.dish(line.dishId())).id();
             } else {
-                if (line.stallId() == null) throw BusinessException.invalid("请选择档口");
+                if (line.stallId() == null && line.merchantId() == null)
+                    throw BusinessException.invalid("请选择档口或外卖商家");
                 var input = new Input(line.dishId(), line.dishName(), receipt.eatenAt(), receipt.mealType(),
                         line.paidAmount(), line.quantity(), line.rating(), line.comment(), line.category(), line.flavors());
-                dishId = resolveDish(Source.CANTEEN, line.stallId(), input).id();
+                dishId = line.merchantId() == null
+                        ? resolveDish(Source.CANTEEN, line.stallId(), input).id()
+                        : resolveDish(Source.DELIVERY, line.merchantId(), input).id();
             }
             items.add(new MealItemInput(dishId, line.quantity(), line.paidAmount(), line.rating(),
                     line.comment() == null ? "" : line.comment()));
         }
         Meal meal = meals.create(new MealInput(receipt.eatenAt(), receipt.mealType(),
                 receipt.note() == null ? "" : receipt.note(), items));
-        insertPhotos(meal.id(), items.get(0).dishId(), photos);
+        if (counts == null) {
+            // Legacy clients sent one group for the first dish.
+            insertPhotos(meal.id(), items.get(0).dishId(), photos);
+        } else {
+            int offset = 0;
+            for (int i = 0; i < items.size(); i++) {
+                int end = offset + counts.get(i);
+                insertPhotos(meal.id(), items.get(i).dishId(), photos.subList(offset, end));
+                offset = end;
+            }
+        }
+        if (request != null) submissions.complete(request, meal.id(), null, null);
         return photos.isEmpty() ? meal : meals.get(meal.id());
     }
 

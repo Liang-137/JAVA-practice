@@ -349,9 +349,13 @@ function recommendationControls(label) {
     </div>`;
 }
 
-function repeatButton(id, item) {
-    return `<button type="button" class="button repeat" data-action="repeat" data-meal="${id}" data-id="${item.dishId}"
-        aria-label="${escape(item.dishName)}再吃一次，加一份" ${item.quantity >= 100 ? 'disabled' : ''}>再吃一次 +1</button>`;
+function incrementButton(id, item) {
+    return `<button type="button" class="button repeat" data-action="increment" data-meal="${id}" data-id="${item.dishId}"
+        aria-label="${escape(item.dishName)}本餐加一份" ${item.quantity >= 100 ? 'disabled' : ''}>本餐加一份</button>`;
+}
+
+function repeatButton(id) {
+    return `<button type="button" class="button new-meal" data-action="repeat" data-meal="${id}">再吃一次 · 新增一餐</button>`;
 }
 
 function heading(title, parent, extra = '') {
@@ -386,7 +390,7 @@ function homePage() {
         </section>
         <section><h2>我的食记</h2>
             ${entry('heart', '我的收藏', '查看收藏的菜品', 'browse-favorites')}
-            ${entry('clock', '最近吃过', '回顾最近三餐，快速加一份', 'recent')}
+            ${entry('clock', '最近吃过', '回顾最近三餐，或再吃一次', 'recent')}
         </section>`;
 }
 
@@ -418,10 +422,10 @@ async function loadPick() {
 }
 
 function showRecent(trigger) {
-    const recent = state.meals.flatMap(meal => meal.items.map(item => `<div class="recent-row"><div>
+    const recent = state.meals.map(meal => `<section class="recent-meal">${meal.items.map(item => `<div class="recent-row"><div>
         <strong>${escape(item.dishName)} × ${item.quantity}</strong>
         <small>${dayLabel(meal.eatenAt)} · ${mealTypes[meal.mealType]} · ${money(item.paidAmount)}</small></div>
-        ${repeatButton(meal.id,item)}</div>`)).join('');
+        ${incrementButton(meal.id,item)}</div>`).join('')}${repeatButton(meal.id)}</section>`).join('');
     openDialog('最近吃过', `${recent || '<p>还没有用餐记录。</p>'}<a class="button" href="#diary">查看全部食记</a>`, trigger);
 }
 
@@ -500,7 +504,58 @@ function bars(entries, labels = {}) {
         <strong>${money(amount)}</strong></div>`).join('');
 }
 
-function monthlyPanel(report) {
+function spendingTrend({trend, previousTotal, changeAmount, changePercent}) {
+    const peak = Math.max(...trend.map(point => point.totalAmount), 0.01);
+    const delta = changeAmount === 0 ? '与上月持平' :
+        `比上月${changeAmount > 0 ? '多' : '少'}花 ${money(Math.abs(changeAmount))}`;
+    const rate = changePercent == null ? '上月为零，不计算环比' :
+        `环比 ${changePercent > 0 ? '+' : ''}${changePercent}%`;
+    return `<section class="insight spending-trend">
+        <h2>近六个月消费</h2>
+        <p class="month-change"><strong>${delta}</strong><span>${rate}</span></p>
+        <small>上月实付 ${money(previousTotal)}</small>
+        <ol>${trend.map(({month, totalAmount}) => `<li>
+            <time datetime="${month}">${month}</time>
+            <div aria-hidden="true"><i style="width:${totalAmount / peak * 100}%"></i></div>
+            <b>${money(totalAmount)}</b></li>`).join('')}</ol>
+    </section>`;
+}
+
+function spendingBreakdown({summary, sources}) {
+    const groups = ['CANTEEN', 'DELIVERY'].map(source => sources.find(group => group.source === source));
+    const names = ['食堂', '外卖'];
+    const total = summary.totalAmount;
+    return `<section class="insight spending-share">
+        <h2>食堂与外卖</h2>
+        ${total ? `<div class="share-ring" aria-hidden="true" style="--campus:${groups[0].sharePercent}%">
+            <strong>实付<br>${money(total)}</strong></div>` :
+            '<p>本月实付为零，暂无消费占比。</p>'}
+        ${groups.map(({amount, sharePercent}, i) => `<div class="share-label source-${i}">
+            <strong>${names[i]}</strong><b>${money(amount)}</b><span>${total ? sharePercent + '%' : '—'}</span>
+        </div>`).join('')}
+    </section>`;
+}
+
+function spendingPlaces({sources, summary}) {
+    if (!summary.mealCount) return '';
+    return `<section class="insight spending-places"><h2>档口与商家明细</h2>
+        <small>按实付从高到低排列，百分比为占本月总餐费的比例。</small>
+        <div class="place-columns">${sources.map(group => {
+            const campus = group.source === 'CANTEEN';
+            return `<div class="source-${campus ? 0 : 1}">
+                <h3>${campus ? '食堂档口' : '外卖商家'} · ${money(group.amount)}</h3>
+                ${group.children.length ? `<ol>${group.children.map(place => `<li>
+                    <div><strong>${escape(place.name)}</strong>
+                    ${campus ? `<small>${escape([place.canteenName, place.floor].filter(Boolean).join(' · '))}</small>` : ''}</div>
+                    <div><b>${money(place.amount)}</b><small>${summary.totalAmount ? place.sharePercent + '%' : '—'}</small></div>
+                    <div class="place-meter" aria-hidden="true"><i style="width:${place.sharePercent}%"></i></div>
+                </li>`).join('')}</ol>` : '<p class="muted">本月暂无记录</p>'}
+            </div>`;
+        }).join('')}</div>
+    </section>`;
+}
+
+function monthlyPanel(report, full) {
     const {expense, budget, remaining, change} = report;
     const peak = Math.max(...expense.days.map(day => day.amount));
     const days = expense.days.filter(day => day.mealCount);
@@ -513,8 +568,11 @@ function monthlyPanel(report) {
             <p>预算 ${money(budget)} · <strong class="${remaining < 0 ? 'over' : ''}">${remaining < 0 ? '已超支' : '剩余'} ${money(Math.abs(remaining))}</strong></p>` :
             '<p class="muted">设置这个月的餐费上限，随时了解剩余额度。</p>'}
     </section>
-    <section class="insight"><h2>月度饮食报告</h2>
-        ${days.length ? `<p>${delta}。</p>${report.uniqueDishes ? `<p>食堂尝过 <b>${report.uniqueDishes}</b> 道菜，其中 <b>${report.newDishes}</b> 道是第一次吃。</p>
+    ${full ? `<div class="report-charts">${spendingTrend(full)}${spendingBreakdown(full)}</div>
+        ${spendingPlaces(full)}` : `<section class="insight"><p>消费趋势与来源明细暂时无法加载。</p>
+            <button class="button" data-action="retry-diary">重新加载</button></section>`}
+    <section class="insight"><h2>每日消费与饮食偏好</h2>
+        ${days.length ? `${full ? '' : `<p>${delta}。</p>`}${report.uniqueDishes ? `<p>食堂尝过 <b>${report.uniqueDishes}</b> 道菜，其中 <b>${report.newDishes}</b> 道是第一次吃。</p>
         <p>最常去 <b>${escape(report.frequentCanteen)}</b> · 最常吃 <b>${escape(report.frequentDish)}</b></p>` : ''}
         <h3>每日消费 · 峰值 ${money(peak)}</h3>
         <div class="daily-chart">${expense.days.map(({date,amount},index) => `<div title="${date} · ${money(amount)}">
@@ -589,7 +647,7 @@ function diaryDish(mealId, item) {
     const average = meanScore(Object.values(item.rating || {}));
     return `<div class="diary-dish">
         <div class="dish-title"><strong>${escape(item.dishName)} × ${item.quantity}</strong>
-            ${repeatButton(mealId,item)}</div>
+            ${incrementButton(mealId,item)}</div>
         <small>${item.source === 'DELIVERY' ? '外卖 · ' + escape(item.merchantName) : '食堂'} · ${money(item.paidAmount)}</small>
         ${average ? `<div class="diary-score" aria-label="评分 ${average} 星">
             <div class="star-track" style="--fill:${average*20}%">${starLayers}</div>
@@ -622,8 +680,11 @@ async function renderDiary() {
                 <div><strong>${escape(rank.name)}</strong><small>${rank.ratingCount} 次评价</small></div>${score(rank.score)}</li>`).join('')}</ol>` :
                 empty('还没有评分', '记餐时填写评分后即可查看榜单。');
         } else if (page === 'report') {
-            const report = await get('/api/statistics/report?month=' + month);
-            html = metricsPanel(report.expense) + monthlyPanel(report);
+            const [report, full] = await Promise.all([
+                get('/api/statistics/report?month=' + month),
+                get('/api/statistics/monthly-report?month=' + month).catch(() => null)
+            ]);
+            html = metricsPanel(report.expense) + monthlyPanel(report, full);
         } else {
             const [meals, expense] = await Promise.all([getPages('/api/meals?month=' + month + source),
                 get('/api/statistics/monthly?month=' + month + source)]);
@@ -782,7 +843,7 @@ async function loadVisits(id, section) {
                     <button class="text-button" data-action="replace-photo" data-id="${id}" data-url="${escape(url)}">替换</button>
                     <button class="text-button" data-action="delete-photo" data-id="${id}" data-url="${escape(url)}">删除</button></div>`).join('')}</div>
                 <button class="text-button" data-action="append-photo" data-meal="${mealId}" data-id="${id}">补传照片</button>
-                ${repeatButton(mealId,item)}${mealActions(mealId)}
+                ${incrementButton(mealId,item)}${mealActions(mealId)}
             </article>`;
         }).join('');
     } catch {
@@ -810,6 +871,11 @@ function managePhoto(trigger) {
     });
 }
 
+function suggestedMealType(time) {
+    const hour = Number(time.slice(0, 2));
+    return hour >= 5 && hour < 10 ? 'BREAKFAST' : hour >= 10 && hour < 15 ? 'LUNCH' : 'DINNER';
+}
+
 function record(dish, trigger, origin) {
     if (!state.online) {
         openDialog('连接本地食记', `<p>请先在项目目录运行 <code>.\\build.ps1 run</code>，再打开本地网页保存记录。</p>
@@ -824,13 +890,29 @@ function record(dish, trigger, origin) {
         return;
     }
     const now = campusDate();
-    const hour = Number(now.slice(11,13));
-    const mealType = hour >= 5 && hour < 10 ? 'BREAKFAST' : hour >= 10 && hour < 15 ? 'LUNCH' : 'DINNER';
+    const mealType = suggestedMealType(now.slice(11));
     const item = origin || { dishId: dish?.id ?? '' };
     openReceipt({ eatenAt: now, mealType, items: [item] }, trigger, origin ? '添加菜品并记一餐' : '记一餐');
 }
 
 async function repeatMeal(id, trigger) {
+    trigger.disabled = true;
+    try {
+        const response = await apiFetch(`/api/meals/${id}/repeat`, {signal: AbortSignal.timeout(10000)});
+        if (!response.ok) throw new Error((await response.json()).message || '无法复制这餐，请重新选择菜品。');
+        const draft = await response.json();
+        if (trigger.isConnected && (!dialog.contains(trigger) || dialog.open))
+            openReceipt(draft, trigger, '再吃一次 · 新增一餐');
+    } catch (error) {
+        const message = error.name === 'Error' ? error.message : '读取失败，请稍后重试。';
+        if (dialog.contains(trigger)) trigger.textContent = message;
+        else announce(message);
+    } finally {
+        trigger.disabled = false;
+    }
+}
+
+async function incrementMeal(id, trigger) {
     const dishId = trigger.dataset.id;
     trigger.disabled = true;
     try {
@@ -852,23 +934,52 @@ async function repeatMeal(id, trigger) {
 
 function openReceipt(meal, trigger, title) {
     openDialog(title, `<form class="record-form" id="meal-form">
+        ${meal.note !== undefined ? '<small>可调整新一餐的时间，保留原份数与实付。评分、评价和照片需重新填写，保存后原记录不变。</small>' : ''}
         ${mealFields(meal)}
-        <div class="photo-picker">
-            <label class="photo-add" title="选择照片">
-                <input type="file" name="photos" accept="image/jpeg,image/png" multiple aria-label="添加照片（选填）">
-                ${icon('plus')}
-            </label>
-            <div><strong>添加照片（选填）</strong><small>JPG / PNG，每张最多 5 MB</small>
-                <button type="button" class="text-button" data-clear-photos hidden>清空照片</button>
-            </div>
+        <div class="line-actions">
+            <button type="button" class="button" data-add-line="existing" ${state.dishes.some(d => d.available) ? '' : 'hidden'}>＋ 已有菜品</button>
+            <button type="button" class="button" data-add-line="stall">＋ 食堂新菜</button>
+            <button type="button" class="button" data-add-line="delivery" ${state.merchants.length ? '' : 'hidden'}>＋ 外卖新菜</button>
         </div>
-        <div class="visit-images" id="preview"></div>
+        ${state.merchants.length ? '' : '<small>如需添加外卖，请先到「外卖商家」创建商家。</small>'}
         <p class="form-error" role="alert"></p>
         <div class="dialog-actions"><button class="button button--accent" type="submit">保存用餐记录</button>
         <button class="button" type="button" data-action="close">取消</button></div>
     </form>`, trigger);
-    updateTotal(dialog.querySelector('form'));
+    refreshLines(dialog.querySelector('#meal-form'));
 }
+
+function refreshLines(form) {
+    const rows = form.querySelectorAll('[data-item]');
+    rows.forEach((row, i) => {
+        row.querySelector('legend').textContent = `第 ${i + 1} 道菜`;
+        row.elements.photos.setAttribute('aria-label', `第 ${i + 1} 道菜的照片`);
+        const remove = row.querySelector('[data-remove-line]');
+        remove.hidden = rows.length === 1;
+        remove.setAttribute('aria-label', `移除第 ${i + 1} 道菜`);
+    });
+    form.querySelectorAll('[data-add-line]').forEach(button => button.disabled = rows.length >= 30);
+
+    form.querySelector('.form-error').textContent = '';
+    updateTotal(form);
+}
+
+dialog.addEventListener('click', event => {
+    const button = event.target.closest('[data-add-line], [data-remove-line]');
+    if (!button) return;
+    const form = button.form;
+    const lines = form.querySelector('.lines');
+    if (button.dataset.addLine) {
+        if (lines.childElementCount >= 30) return;
+        const items = {existing: {dishId: ''}, stall: {}, delivery: {merchantId: ''}};
+        lines.insertAdjacentHTML('beforeend', lineFields(items[button.dataset.addLine]));
+        lines.lastElementChild.querySelector('select').focus();
+    } else {
+        if (lines.childElementCount <= 1) return;
+        button.closest('[data-item]').remove();
+    }
+    refreshLines(form);
+});
 
 async function writeApi(path, method, data) {
     const response = await apiFetch('/api/' + path, {
@@ -965,6 +1076,7 @@ function editDish(trigger, dish) {
 
 function mealActions(id) {
     return `<div class="visit-actions">
+        ${repeatButton(id)}
         <button type="button" class="button" data-action="edit-meal" data-meal="${id}">编辑本餐</button>
         <button type="button" class="button" data-action="delete-meal" data-meal="${id}">删除本餐</button>
     </div>`;
@@ -1014,7 +1126,6 @@ function setStars(track, value) {
     const scores = parts.map(el => Number(el.getAttribute('aria-valuenow')));
     set(overall, scores.every(Boolean) ? meanScore(scores) : 0);
     review.querySelector('[data-clear-rating]').hidden = !scores.some(Boolean);
-    delete review.closest('form').dataset.key;
 }
 
 dialog.addEventListener('click', event => {
@@ -1026,10 +1137,9 @@ dialog.addEventListener('click', event => {
     } else if (event.target.matches('[data-clear-rating]')) {
         setStars(event.target.closest('.review').querySelector('.star-track'), 0);
     } else if (event.target.matches('[data-clear-photos]')) {
-        const input = event.target.form.elements.photos;
+        const input = event.target.closest('[data-item]').elements.photos;
         input.value = '';
         input.dispatchEvent(new Event('change',{bubbles:true}));
-        delete input.form.dataset.key;
     }
 });
 
@@ -1052,6 +1162,9 @@ function lineFields(item, editing = false) {
     } else if (adding) {
         const merchant = state.merchants.find(m => m.id === item.merchantId);
         const location = merchant ? `<strong>外卖 · ${escape(merchant.name)}</strong><input type="hidden" name="merchantId" value="${merchant.id}">` :
+            item.merchantId === '' ? `<label class="field">外卖商家<select name="merchantId" required>
+                <option value="">请选择商家</option>
+                ${state.merchants.map(m => option(m.id, m.name, '')).join('')}</select></label>` :
             `<label class="field">所属档口<select name="stallId" required>
                 ${option('', '请选择档口', item.stallId ?? '')}
                 ${state.stalls.map(s => option(s.id,place({stallId:s.id,canteenId:s.canteenId}),item.stallId)).join('')}</select></label>`;
@@ -1064,25 +1177,52 @@ function lineFields(item, editing = false) {
             ${state.dishes.filter(d => d.available).map(d => option(d.id, d.name + ' · ' + place(d), item.dishId)).join('')}</select></label>`;
     }
     return `<fieldset data-item data-id="${item.dishId ?? ''}">
-        <legend>菜品明细</legend>${choice}
+        <legend>菜品明细</legend>
+        ${editing ? '' : '<button type="button" class="text-button" data-remove-line hidden>移除</button>'}
+        ${choice}
         <div class="fields">
             <label class="field">份数<span class="counter"><button type="button" data-step="-1" aria-label="减一份">−</button><input name="quantity" type="number" min="1" max="100" step="1" value="${item.quantity ?? 1}" required><button type="button" data-step="1" aria-label="加一份">＋</button></span></label>
             <label class="field">实付（元）<input inputmode="decimal" placeholder="0.00" name="paidAmount" type="number" min="0" max="999999.99" step=".01" value="${item.paidAmount ?? selected?.price ?? ''}" required></label>
         </div>
         ${ratingEditor(item)}
+        ${editing ? '' : `<div class="photo-picker">
+            <label class="photo-add" title="选择这道菜的照片">
+                <input type="file" name="photos" accept="image/jpeg,image/png" multiple>
+                ${icon('plus')}
+            </label>
+            <div><strong>这道菜的照片（选填）</strong>
+                <small>JPG / PNG，每张 ≤ 5 MB，整餐照片合计 ≤ 6 MB</small>
+                <button type="button" class="text-button" data-clear-photos hidden>清空本菜照片</button>
+            </div>
+        </div><div class="visit-images" data-preview></div>`}
     </fieldset>`;
 }
 
 function mealFields(meal) {
-    const time = meal.id ? `<details class="optional"><summary>修改用餐时间、餐次和备注</summary><div class="fields">
+    const types = Object.entries(mealTypes).map(([key, label]) => option(key, label, meal.mealType)).join('');
+    const lines = `<div class="lines">${meal.items.map(item => lineFields(item, !!meal.id)).join('')}</div>`;
+    const timing = meal.id ? `<details class="optional"><summary>修改用餐时间、餐次和备注</summary><div class="fields">
         <label class="field">用餐时间<input type="datetime-local" name="eatenAt" step="any" value="${escape(meal.eatenAt.slice(0,23))}" required></label>
-        <label class="field">餐次<select name="mealType">${Object.entries(mealTypes).filter(([key]) => key !== 'SNACK' || meal.mealType === key).map(([k,v]) => option(k,v,meal.mealType)).join('')}</select></label>
+        <label class="field">餐次<select name="mealType">${types}</select></label>
         </div><label class="field">整餐备注<textarea name="note" maxlength="1000">${escape(meal.note)}</textarea></label></details>`
-        : `<input type="hidden" name="eatenAt" value="${escape(meal.eatenAt)}"><input type="hidden" name="mealType" value="${meal.mealType}">`;
-    return `<div class="lines">${meal.items.map(item => lineFields(item, !!meal.id)).join('')}</div>
-        ${time}
-        <strong class="meal-total"></strong>`;
+        : `<div class="meal-timing">
+            <label class="field">用餐日期<input type="date" name="mealDate" required min="0001-01-01"
+                value="${escape(meal.eatenAt.slice(0,10))}"></label>
+            <label class="field">时间<input type="time" name="mealTime" required value="${escape(meal.eatenAt.slice(11,16))}"></label>
+            <label class="field">餐次<select name="mealType">${types}</select></label>
+            <small>北京时间 · 可补记过去的用餐，餐次可自行调整。</small>
+        </div>`;
+    return (meal.id ? lines + timing : timing + lines) + '<strong class="meal-total"></strong>';
 }
+
+dialog.addEventListener('input', event => {
+    const field = event.target;
+    if (field.form?.id !== 'meal-form') return;
+    const type = field.form.elements.mealType;
+    if (field.name === 'mealType') type.dataset.manual = 'true';
+    if (field.name === 'mealTime' && field.value && !type.dataset.manual)
+        type.value = suggestedMealType(field.value);
+});
 
 function updateTotal(form) {
     const lines = form.querySelectorAll('[data-item]');
@@ -1091,6 +1231,11 @@ function updateTotal(form) {
 }
 
 function readMeal(form) {
+    const fields = form.elements;
+    const eatenAt = fields.eatenAt?.value ?? `${fields.mealDate.value}T${fields.mealTime.value}`;
+    if (eatenAt.length < 16 || eatenAt.indexOf('-') !== 4 || eatenAt.startsWith('0000'))
+        throw new Error('请填写完整的用餐日期和时间。');
+    if (eatenAt.slice(0,16) > campusDate()) throw new Error('用餐时间不能晚于现在，请检查日期和时间。');
     const items = [...form.querySelectorAll('[data-item]')].map(row => {
         const fields = row.elements;
         const rating = Object.fromEntries([...row.querySelectorAll('.review details .star-track')].map(el =>
@@ -1107,7 +1252,9 @@ function readMeal(form) {
         }
         return {...item, dishId: Number(fields.dishId?.value ?? row.dataset.id)};
     });
-    return { items, eatenAt: form.elements.eatenAt.value, mealType: form.elements.mealType.value, note: form.elements.note?.value ?? '' };
+    const ids = items.filter(item => item.dishId).map(item => item.dishId);
+    if (new Set(ids).size !== ids.length) throw new Error('同一餐中菜品不能重复，请合并份数。');
+    return { items, eatenAt, mealType: fields.mealType.value, note: fields.note?.value ?? '' };
 }
 
 async function refreshMeals() {
@@ -1200,6 +1347,9 @@ document.addEventListener('click', event => {
         case 'zoom':
             lightbox.querySelector('img').src = control.querySelector('img').src;
             lightbox.showModal();
+            break;
+        case 'increment':
+            incrementMeal(Number(control.dataset.meal), control);
             break;
         case 'repeat':
             repeatMeal(Number(control.dataset.meal), control);
@@ -1300,7 +1450,6 @@ dialog.addEventListener('input', event => {
 
 dialog.addEventListener('input', event => {
     const field = event.target;
-    if (field.form?.id === 'meal-form') delete field.form.dataset.key;
     const row = field.closest('[data-item]');
     if (!row) return;
     const {paidAmount,quantity,dishId} = row.elements;
@@ -1315,9 +1464,10 @@ dialog.addEventListener('input', event => {
 
 dialog.addEventListener('change', event => {
     if (event.target.name === 'photos') {
-        const preview = dialog.querySelector('#preview');
+        const row = event.target.closest('[data-item]');
+        const preview = row.querySelector('[data-preview]');
         preview.replaceChildren();
-        dialog.querySelector('[data-clear-photos]').hidden = !event.target.files.length;
+        row.querySelector('[data-clear-photos]').hidden = !event.target.files.length;
         for (const file of event.target.files) {
             if (file.size > 5 * 1024 * 1024 || !['image/png', 'image/jpeg'].includes(file.type)) continue;
             const img = new Image();
@@ -1328,6 +1478,19 @@ dialog.addEventListener('change', event => {
         }
     }
 });
+
+// Keep the same key when retrying an unchanged receipt after a lost response.
+const lastSubmission = new WeakMap();
+function receiptKey(form, receipt, files) {
+    const previous = lastSubmission.get(form);
+    const json = JSON.stringify(receipt);
+    if (previous && previous.json === json && previous.photos.length === files.length &&
+        previous.photos.every((file, i) => file === files[i])) return previous.key;
+    const key = crypto.randomUUID?.() ??
+        Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+    lastSubmission.set(form, {json, photos: [...files], key});
+    return key;
+}
 
 dialog.addEventListener('submit', async event => {
     if (event.target.id !== 'meal-form') return;
@@ -1343,17 +1506,24 @@ dialog.addEventListener('submit', async event => {
         error.textContent = problem.message;
         return;
     }
-    const files = form.elements.photos.files;
+    const groups = [...form.querySelectorAll('[name=photos]')].map(input => [...input.files]);
+    const files = groups.flat();
+    if (files.some(file => !file.size || file.size > 5 * 1024 * 1024 || !['image/png', 'image/jpeg'].includes(file.type))) {
+        error.textContent = '请选择非空的 JPG 或 PNG 照片，每张不超过 5 MB。';
+        return;
+    }
+    if (files.reduce((total, file) => total + file.size, 0) > 6 * 1024 * 1024) {
+        error.textContent = '整餐照片合计不能超过 6 MB，请减少照片或压缩后再试。';
+        return;
+    }
+    if (files.length && groups.length > 1) receipt.photoCounts = groups.map(group => group.length);
     const first = receipt.items[0];
     const singleNew = receipt.items.length === 1 && !first.dishId && !receipt.note;
     const existing = !files.length && receipt.items.every(item => item.dishId);
     let path = '/api/meals/record';
     const headers = {};
     let body;
-    if (existing || singleNew) {
-        form.dataset.key ??= crypto.randomUUID();
-        headers['Idempotency-Key'] = form.dataset.key;
-    }
+    headers['Idempotency-Key'] = receiptKey(form, receipt, files);
     if (existing) {
         path = '/api/meals';
         headers['Content-Type'] = 'application/json';
@@ -1370,6 +1540,7 @@ dialog.addEventListener('submit', async event => {
         for (const file of files) body.append('photos', file);
     }
     submit.disabled = true;
+    form.inert = true;
     submit.textContent = '正在保存…';
     error.textContent = '';
     let saved;
@@ -1396,6 +1567,7 @@ dialog.addEventListener('submit', async event => {
         if (form.isConnected) error.textContent = message;
         else announce(message);
     } finally {
+        form.inert = false;
         if (!saved) {
             submit.disabled = false;
             submit.textContent = '保存用餐记录';
