@@ -2,6 +2,27 @@
 
 面向对象程序设计三人组大作业，含可持久保存的 Java 后端和一套前端交互原型。
 
+## Windows 电脑版
+
+[下载校园食记 v0.1.0（Windows 10 / 11 x64，内置 Java）](https://github.com/Liang-137/JAVA-practice/releases/download/v0.1.0/FoodDiary-Windows-x64.zip)
+
+1. 在电脑浏览器中下载 ZIP，完整解压。将 `校园食记.exe`、`app` 和 `runtime` 保留在同一目录。需要桌面入口时，给 EXE 创建快捷方式。
+2. 双击 `校园食记.exe`，等待默认浏览器打开。首次使用点「登录 / 注册」创建本机账号。
+3. 使用期间可以最小化启动窗口。关闭网页后，点「打开食记」重新进入。点「退出程序」或关闭启动窗口即可停止服务。
+
+电脑版只监听本机，启动时自动选择可用端口。账号、食记、照片和日志保存在 `%LOCALAPPDATA%\CampusFoodDiary`，与下方开发模式的数据目录分开。备份时先退出程序，再复制整个数据目录。
+
+### 从源码打包 Windows 便携版
+
+在 Windows x64 上使用 PowerShell 7，将 `JAVA_HOME` 指向包含 `jpackage` 的完整 x64 JDK（本地验证使用 JDK 26）。在项目根目录执行以下命令。
+
+```powershell
+.\build.ps1 package
+.\scripts\windows\package.ps1
+```
+
+输出为 `target\校园食记-Windows-x64.zip`。打包脚本从 Spring Boot JAR 提取程序和依赖，用网页里的饭团图案生成图标，并打包启动器、运行环境和使用说明。
+
 ## 预览前端
 
 在项目根目录运行 `.\build.ps1 run` 后，打开 [校园食记原型](http://127.0.0.1:8080/prototype/index.html)。也可以直接打开 `src/main/resources/static/prototype/index.html`，离线浏览校园目录。
