@@ -1,5 +1,6 @@
 document.querySelector('#rice-logo').innerHTML = sprite('logo');
 const main = document.querySelector('#main');
+const mobile = window.mobileDiary;
 const dialog = document.querySelector('#dialog');
 
 const notification = document.querySelector('#notification');
@@ -157,6 +158,7 @@ window.addEventListener('pageshow', event => {
 });
 
 async function apiFetch(path, options = {}) {
+    if (mobile) return mobile.request(path, options);
     const headers = new Headers(options.headers);
     if (profile) headers.set('X-Account-Id', profile.id);
     const response = await fetch(path, { ...options, headers });
@@ -216,7 +218,7 @@ async function load() {
         Object.assign(state, offlineDirectory());
     } else {
         try {
-            const response = await fetch('/api/me', { signal: AbortSignal.timeout(12000) });
+            const response = await apiFetch('/api/me', { signal: AbortSignal.timeout(12000) });
             if (response.status !== 401) {
                 if (!response.ok) throw new Error();
                 profile = await response.json();
@@ -227,7 +229,9 @@ async function load() {
                 Object.assign(state, { canteens, stalls, merchants, dishes, meals: meals.items, online: true });
             }
         } catch {
-            main.innerHTML = '<p class="loading">连接失败，请检查本地服务后刷新页面。</p>';
+            main.innerHTML = mobile
+                ? '<p class="loading">无法打开本机食记。请允许浏览器存储数据，检查剩余空间后刷新。</p>'
+                : '<p class="loading">连接失败，请检查本地服务后刷新页面。</p>';
             return;
         }
     }
@@ -461,8 +465,10 @@ function minePage() {
     return `<header class="profile">
         <div class="portrait">${sprite('logo')}</div>
         <div><span>我的食记</span><h1>${escape(profile?.displayName || '离线浏览')}</h1></div>
-        ${profile ? '<button class="button" data-action="logout">退出登录</button>' : ''}
+        ${mobile ? '<button class="button" data-action="device">备份与恢复</button>' :
+            profile ? '<button class="button" data-action="logout">退出登录</button>' : ''}
     </header>
+    ${mobile ? mobile.deviceInfo() : ''}
     <section class="marks"><h2>菜品标记</h2>
         ${entry('heart', '我的收藏', favorites + ' 道菜', 'browse-favorites')}
         ${entry('close', '踩雷记录', avoided + ' 道菜', 'browse-avoided')}
@@ -1062,7 +1068,7 @@ function editDish(trigger, dish) {
         : { [trigger.dataset.origin]: Number(trigger.dataset.id) };
     const location = origin.merchantId ? state.merchants.find(m => m.id === origin.merchantId)?.name :
         place({stallId:origin.stallId, canteenId:state.stalls.find(s => s.id === origin.stallId)?.canteenId});
-    const fields = `<small>${escape(location)} · 菜单共享</small>${quickDish(dish?.name, dish?.price ?? '')}
+    const fields = `<small>${escape(location)} · ${mobile ? '本机菜谱' : '菜单共享'}</small>${quickDish(dish?.name, dish?.price ?? '')}
         <details class="optional" ${dish ? 'open' : ''}><summary>分类与口味（选填）</summary>${metadataFields(dish)}</details>`;
     editForm(dish ? '编辑菜品' : '添加菜品', fields, '保存菜品', trigger, async form => {
         const updated = await writeApi(dish ? 'dishes/' + dish.id : 'dishes', dish ? 'PUT' : 'POST',
@@ -1169,7 +1175,7 @@ function lineFields(item, editing = false) {
                 ${option('', '请选择档口', item.stallId ?? '')}
                 ${state.stalls.map(s => option(s.id,place({stallId:s.id,canteenId:s.canteenId}),item.stallId)).join('')}</select></label>`;
         choice = `${item.stallId ? `<details class="optional"><summary>${escape(place({stallId:item.stallId, canteenId:state.stalls.find(s=>s.id===item.stallId)?.canteenId}))} · 更换</summary>${location}</details>` : location}
-            ${quickDish()}<small>菜名和参考单价将共享</small>
+            ${quickDish()}<small>${mobile ? '菜名和参考单价将保存到本机菜谱' : '菜名和参考单价将共享'}</small>
             <details class="optional"><summary>分类与口味（选填）</summary>${metadataFields()}</details>`;
     } else {
         choice = `<label class="field">菜品<select name="dishId" required>
@@ -1332,6 +1338,9 @@ document.addEventListener('click', event => {
     }
     const dish = state.dishes.find(entry => entry.id === Number(control.dataset.id));
     switch (control.dataset.action) {
+        case 'device':
+            mobile?.showDevice(control);
+            break;
         case 'logout':
             logout(control);
             break;
