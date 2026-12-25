@@ -1,6 +1,6 @@
 # 校园食记手机版
 
-手机版复用 `src/main/resources/static/prototype` 中的页面、校园目录、像素图和交互。构建脚本只在手机版入口加载本地数据模块。Java 版继续使用原有接口和账号。
+手机版复用 `web/` 中的页面、校园目录、像素图和交互。构建脚本只在手机版入口加载本地数据模块。Java 版继续使用原有接口和账号。
 
 ## 使用
 
@@ -24,7 +24,7 @@ node mobile/preview.cjs
 
 本仓库的 GitHub Pages 已配置为从 `gh-pages` 分支的根目录发布。合并到 `main` 只更新源码。要更新线上版本，先构建并运行下方测试，再将 `target/mobile` 中的静态文件（含 `.nojekyll`）提交到 `gh-pages` 根目录。不要将测试文件、个人备份或整个项目发布到该分支。
 
-部署成功后访问 [手机版](https://liang-137.github.io/JAVA-practice/)。[二维码](pages-qr.png) 指向同一地址。若仓库改名、改用自定义域名或更换账号，需重新确认发布网址和二维码。手机上的数据绑定原网站，迁移前请导出备份。
+部署成功后访问 [手机版](https://liang-137.github.io/JAVA-practice/)。[二维码](../docs/images/pages-qr.png) 指向同一地址。若仓库改名、改用自定义域名或更换账号，需重新确认发布网址和二维码。手机上的数据绑定原网站，迁移前请导出备份。
 
 ## 自动测试
 
@@ -34,7 +34,7 @@ node mobile/preview.cjs
 node mobile/build.mjs
 npm install --prefix target/check --no-audit --no-fund playwright-core
 $env:NODE_PATH = "$PWD/target/check/node_modules"
-node mobile/smoke.cjs
+node mobile/test/smoke.cjs
 ```
 
 测试会在首次缓存后切换到断网状态，覆盖档口和商家、联合记餐、评分和照片、标记、来源筛选、预算、备份恢复、历史补记、编辑和小屏布局。

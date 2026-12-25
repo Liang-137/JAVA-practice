@@ -2,6 +2,7 @@ target/
 .tools/
 .m2/
 data/
+!web/data/
 uploads/
 logs/
 .idea/

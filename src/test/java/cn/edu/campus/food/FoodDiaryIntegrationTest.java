@@ -1,12 +1,19 @@
 package cn.edu.campus.food;
 
-import cn.edu.campus.food.api.DishQuery;
-import cn.edu.campus.food.api.Requests.*;
-import cn.edu.campus.food.domain.Models.*;
+import cn.edu.campus.food.account.CurrentUser;
+import cn.edu.campus.food.catalog.CatalogService;
+import cn.edu.campus.food.catalog.RecommendationService;
+import cn.edu.campus.food.error.BusinessException;
+import cn.edu.campus.food.insights.ExplorationService;
+import cn.edu.campus.food.insights.InsightsService;
+import cn.edu.campus.food.insights.InsightsService.RankingMetric;
+import cn.edu.campus.food.meal.ExperienceService;
+import cn.edu.campus.food.meal.MealService;
+import cn.edu.campus.food.model.DishQuery;
+import cn.edu.campus.food.model.Models.*;
+import cn.edu.campus.food.model.Requests.*;
+import cn.edu.campus.food.photo.PhotoService;
 import cn.edu.campus.food.repository.FoodRepository;
-import cn.edu.campus.food.service.*;
-import cn.edu.campus.food.service.InsightsService.RankingMetric;
-import cn.edu.campus.food.support.BusinessException;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
