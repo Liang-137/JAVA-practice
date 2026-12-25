@@ -1,0 +1,18 @@
+body { -webkit-text-size-adjust:100%; }
+#main .profile { flex-wrap:wrap; }
+#main .profile h1 { font-size:clamp(20px,5.6vw,32px); }
+#main .profile .button { min-height:42px; }
+.device-info { margin:-10px 0 0; line-height:1.55; }
+.device-info p { margin:4px 0; font-size:14px; }
+#cache-state { color:#175631; font-weight:700; }
+.browser-tip { margin:16px; padding:12px; background:#fff3bd; border:2px solid; }
+@media (max-width:640px) {
+    input, select, textarea { font-size:16px; min-width:0; max-width:100%; }
+    .dialog-content, .record-form, .lines, [data-item] { min-width:0; }
+    #main .profile .portrait { flex:none; }
+    #main .profile { gap:8px; }
+    #main .profile .button { padding:6px; }
+    .wordmark { margin-top:max(12px,env(safe-area-inset-top)); }
+    #main { padding-top:16px; }
+    #dialog { overscroll-behavior:contain; }
+}
