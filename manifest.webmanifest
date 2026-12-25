@@ -1,0 +1,17 @@
+{
+    "name": "校园食记",
+    "short_name": "校园食记",
+    "description": "记录食堂和外卖，翻看照片，挑选下一餐。",
+    "lang": "zh-CN",
+    "id": "./",
+    "start_url": "./",
+    "scope": "./",
+    "display": "standalone",
+    "theme_color": "#ffd744",
+    "background_color": "#ffffff",
+    "icons": [
+        {"src": "rice-192.png", "sizes": "192x192", "type": "image/png"},
+        {"src": "rice-512.png", "sizes": "512x512", "type": "image/png"},
+        {"src": "rice-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+    ]
+}
