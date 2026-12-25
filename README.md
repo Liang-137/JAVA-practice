@@ -4,7 +4,7 @@
 
 ## 手机版
 
-[打开校园食记手机版](https://liang-137.github.io/JAVA-practice/) · [查看二维码](mobile/pages-qr.png) · [使用、构建与测试说明](mobile/README.md)
+[打开校园食记手机版](https://liang-137.github.io/JAVA-practice/) · [查看二维码](docs/images/pages-qr.png) · [使用、构建与测试说明](mobile/README.md)
 
 首次联网打开后，可将网页添加到手机桌面。到「我的」确认显示「已支持离线使用」后，即可断网记餐。食记和照片保存在当前浏览器中，与电脑版独立。换机、更换浏览器或清理网站数据前，请在「我的 → 备份与恢复」导出备份。
 
@@ -31,7 +31,7 @@
 
 ## 预览前端
 
-在项目根目录运行 `.\build.ps1 run` 后，打开 [校园食记原型](http://127.0.0.1:8080/prototype/index.html)。也可以直接打开 `src/main/resources/static/prototype/index.html`，离线浏览校园目录。
+在项目根目录运行 `.\build.ps1 run` 后，打开 [校园食记原型](http://127.0.0.1:8080/prototype/index.html)。也可以直接打开 `web/index.html`，离线浏览校园目录。
 
 桌面端使用顶部导航，手机端使用底部导航。首页提供食堂、外卖、推荐、收藏和最近三餐的入口。未登录时点击右上角「登录 / 注册」，或直接选择功能进入登录窗口。
 
@@ -131,11 +131,10 @@ try { .\build.ps1 run } finally { Remove-Item Env:CAMPUS_LEGACY_PASSWORD }
 
 ```text
 src/main/java/cn/edu/campus/food/
-  api/          HTTP 接口、请求校验
-  domain/       不可变业务结果
+  account/ catalog/ meal/ photo/ insights/  HTTP 接口、菜单、用餐、推荐、榜单、统计、照片、当前用户
+  model/        请求校验、不可变业务结果
   repository/   JDBC 查询、数据映射和持久化辅助
-  service/      菜单、用餐、推荐、榜单、统计、照片、当前用户
-  support/      统一错误处理、首次启动数据
+  error/ bootstrap/  统一错误处理、首次启动数据
 src/main/resources/   配置与建表 SQL
 src/test/             业务及真实 HTTP 集成测试
 scripts/demo.ps1      可执行演示流程

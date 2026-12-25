@@ -16,7 +16,7 @@ Copy-Item "$work\spring\BOOT-INF\lib\*.jar" $inputDir
 
 # Reuse the rice ball in the web interface as the executable and window icon.
 Add-Type -AssemblyName System.Drawing
-$source = Get-Content "$classes\static\prototype\sprites.js" -Raw
+$source = Get-Content "$classes\static\prototype\assets\sprites.js" -Raw
 $grid = [regex]::Matches([regex]::Match($source,'(?s)logo:\s*\[(.*?)\]').Groups[1].Value, "'([.xw]+)'")
 if ($grid.Count -lt 1) {throw 'Missing rice graphic'}
 $icon = [IO.BinaryWriter]::new([IO.File]::Create("$work\rice.ico"))

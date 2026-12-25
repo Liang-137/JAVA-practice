@@ -1,8 +1,8 @@
 package cn.edu.campus.food.repository;
 
-import cn.edu.campus.food.api.DishQuery;
-import cn.edu.campus.food.domain.Models.*;
-import cn.edu.campus.food.support.BusinessException;
+import cn.edu.campus.food.error.BusinessException;
+import cn.edu.campus.food.model.DishQuery;
+import cn.edu.campus.food.model.Models.*;
 import org.springframework.jdbc.core.*;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Repository;
