@@ -10,7 +10,7 @@
 
 ## Windows 电脑版
 
-[下载校园食记 v0.1.0（Windows 10 / 11 x64，内置 Java）](https://github.com/Liang-137/JAVA-practice/releases/download/v0.1.0/FoodDiary-Windows-x64.zip)
+[下载校园食记 v0.1.1（Windows 10 / 11 x64，内置 Java）](https://github.com/Liang-137/JAVA-practice/releases/download/v0.1.1/FoodDiary-Windows-x64.zip)
 
 1. 在电脑浏览器中下载 ZIP，完整解压。将 `校园食记.exe`、`app` 和 `runtime` 保留在同一目录。需要桌面入口时，给 EXE 创建快捷方式。
 2. 双击 `校园食记.exe`，等待默认浏览器打开。首次使用点「登录 / 注册」创建本机账号。
