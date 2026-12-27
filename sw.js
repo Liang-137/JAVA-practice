@@ -1,5 +1,5 @@
-const BUILD_VERSION = '8208dd39268017f4';
-const BUILD_FILES = ["app.js","campus.js","sprites.js","styles.css","storage.js","insights.js","device.js","diary.js","mobile.css","manifest.webmanifest","rice-192.png","rice-512.png","rice-maskable.png","index.html"];
+const BUILD_VERSION = 'f3aa499da85f05bc';
+const BUILD_FILES = ["styles.css","data/campus.js","assets/sprites.js","js/core.js","js/api.js","js/account.js","js/home.js","js/catalog.js","js/insights.js","js/diary.js","js/meal.js","js/app.js","award.css","js/celebration.js","storage.js","insights.js","device.js","diary.js","mobile.css","manifest.webmanifest","rice-192.png","rice-512.png","rice-maskable.png","index.html"];
 'use strict';
 
 // build.mjs supplies the content hash and the complete, relative file list.

@@ -6,8 +6,8 @@
     <meta name="theme-color" content="#ffd744">
     <title>校园食记</title>
     <link rel="stylesheet" href="styles.css?v=comic-14">
-    <script src="campus.js" defer></script>
-    <script src="sprites.js?v=comic-10" defer></script>
+    <script src="data/campus.js" defer></script>
+    <script src="assets/sprites.js?v=comic-10" defer></script>
     <link rel="manifest" href="manifest.webmanifest">
     <link rel="icon" href="rice-192.png">
     <link rel="apple-touch-icon" href="rice-192.png">
@@ -16,7 +16,17 @@
     <script src="insights.js" defer></script>
     <script src="device.js" defer></script>
     <script src="diary.js" defer></script>
-    <script src="app.js?v=comic-14" defer></script>
+    <script src="js/core.js" defer></script>
+    <script src="js/api.js" defer></script>
+    <script src="js/account.js" defer></script>
+    <script src="js/home.js" defer></script>
+    <script src="js/catalog.js" defer></script>
+    <script src="js/insights.js" defer></script>
+    <script src="js/diary.js" defer></script>
+    <script src="js/meal.js" defer></script>
+    <script src="js/app.js" defer></script>
+    <link rel="stylesheet" href="award.css">
+    <script src="js/celebration.js" defer></script>
 </head>
 <body>
     <a class="wordmark" href="#"><span id="rice-logo"></span>校园食记</a>
@@ -38,5 +48,11 @@
         <img alt="用餐照片">
     </dialog>
     <div class="notification" id="notification" role="status" aria-live="polite"></div>
+    <dialog id="award" aria-labelledby="award-title">
+        <button class="award-close" type="button" aria-label="关闭成就" autofocus>×</button>
+        <div class="award-content" aria-live="polite"></div>
+        <div class="confetti" aria-hidden="true"></div>
+        <button class="award-next button button--accent" type="button" hidden></button>
+    </dialog>
 </body>
 </html>
