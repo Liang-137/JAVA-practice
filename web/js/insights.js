@@ -98,18 +98,18 @@ function progressMeter(label, count, goal) {
         <b>${count} / ${goal}</b></div>`;
 }
 
+const tierNames = ['未解锁', '铜牌', '银牌', '金牌'];
 function badgeCard(b) {
-    const tiers = ['未解锁', '铜牌', '银牌', '金牌'];
     const graded = b.thresholds.length > 1;
     const complete = b.level === b.thresholds.length;
-    const status = graded ? tiers[b.level] : b.unlocked ? '已解锁' : '未解锁';
+    const status = graded ? tierNames[b.level] : b.unlocked ? '已解锁' : '未解锁';
     const style = graded ? 'tier-' + b.level : b.unlocked ? 'won' : '';
     return `<article class="medal ${style}">
         <div class="badge-top">${sprite(badgeArt[b.title] || 'star')}<strong>${escape(b.title)}</strong></div>
         <small>${escape(b.rule)}</small>
         <div class="badge-progress">
             <div class="tier-line"><b>${status}</b>
-                ${graded ? `<small>${complete ? '已满级' : '下一档 · ' + tiers[b.level+1]}</small>` : ''}
+                ${graded ? `<small>${complete ? '已满级' : '下一档 · ' + tierNames[b.level+1]}</small>` : ''}
             </div>
             ${complete ? '' : progressMeter(b.title,b.count,b.goal)}
         </div>

@@ -43,6 +43,7 @@ async function incrementMeal(id, trigger) {
     const dishId = trigger.dataset.id;
     trigger.disabled = true;
     try {
+        const before = await badgeSnapshot();
         const updated = await writeApi(`meals/${id}/dishes/${dishId}/increment`, 'POST');
         state.meals = state.meals.map(meal => meal.id === id ? updated : meal);
         if (trigger.isConnected && dialog.contains(trigger)) {
@@ -51,6 +52,7 @@ async function incrementMeal(id, trigger) {
             else showRecent(dialogTrigger);
         }
         if (['diary','report','mine'].includes(view())) await renderDiary();
+        void celebrateChanges(before);
         announce('已加一份，本餐合计 ' + money(updated.totalAmount));
     } catch (error) {
         trigger.disabled = false;
@@ -312,6 +314,7 @@ async function manageMeal(id, trigger) {
            <p>将删除整餐的 ${meal.items.length} 道菜品记录和本次照片，删除后无法恢复。菜单中的菜品会保留。</p>`
         : mealFields(meal);
     editForm(deleting ? '删除这顿饭？' : '编辑用餐记录', fields, deleting ? '确认删除' : '保存修改', trigger, async form => {
+        const before = deleting ? null : await badgeSnapshot();
         const path = 'meals/' + id;
         if (deleting) {
             await writeApi(path, 'DELETE');
@@ -321,6 +324,7 @@ async function manageMeal(id, trigger) {
         }
         try {
             await refreshMeals();
+            void celebrateChanges(before);
         } catch {
             throw new Error('操作已完成，请刷新页面更新菜品封面与评分。');
         }
@@ -437,6 +441,7 @@ dialog.addEventListener('submit', async event => {
     error.textContent = '';
     let saved;
     try {
+        const before = await badgeSnapshot();
         const response = await apiFetch(path, { method: 'POST', headers, body });
         if (!response.ok) {
             const problem = await response.json().catch(() => ({}));
@@ -454,6 +459,7 @@ dialog.addEventListener('submit', async event => {
             else dialog.close();
         }
         announce('用餐记录已保存');
+        void celebrateChanges(before);
     } catch {
         const message = saved ? '已保存，请刷新页面查看。' : '连接中断，请刷新页面核对记录后再提交。';
         if (form.isConnected) error.textContent = message;

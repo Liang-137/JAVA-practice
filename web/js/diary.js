@@ -113,10 +113,12 @@ function managePhoto(trigger) {
         const path = adding ? `/api/meals/${meal}/dishes/${id}/photos` : url;
         const body = deleting ? undefined : new FormData();
         if (body) for (const file of form.elements.upload.files) body.append(adding ? 'photos' : 'file', file);
+        const before = adding ? await badgeSnapshot() : null;
         const result = await apiFetch(path, {method: deleting ? 'DELETE' : adding ? 'POST' : 'PUT', body});
         if (!result.ok) throw new Error((await result.json().catch(() => ({}))).message || '操作失败，请检查照片大小。');
         await refreshMeals();
         const dish = state.dishes.find(d => d.id === Number(id));
         if (dish) showDish(dish, trigger);
+        void celebrateChanges(before);
     });
 }

@@ -47,6 +47,11 @@ async function run() {
         await check('#dialog');
         await shot('form');
         await click('#meal-form [type=submit]');
+        await wait('#award[open] .award-logo .sprite');
+        assert.equal(await first('#award-title').innerText(),'初来乍到');
+        assert.ok(await first('#award time').getAttribute('datetime'));
+        assert.match(await first('#award dd:last-child').innerText(),/新北餐厅/);
+        await click('#award .award-close');
         await wait('#visits img');
         await click('#dialog [data-action=favorite]');
         await wait('#dialog :text("取消收藏")');
